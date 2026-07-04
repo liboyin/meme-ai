@@ -82,7 +82,7 @@ export default function MemeGrid({
               onClick={() => onOpenDetail(meme)}
             >
               <img
-                src={`/api/memes/${meme.id}/image`}
+                src={`/api/memes/${meme.id}/thumbnail`}
                 alt={meme.filename}
                 className="cardImage"
                 loading="lazy"

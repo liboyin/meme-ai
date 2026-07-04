@@ -7,7 +7,7 @@ from sqlite3 import Connection
 from typing import Annotated
 
 import imagehash
-from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, UploadFile
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
@@ -45,6 +45,12 @@ ALLOWED_MIME = {
 # 50 megapixels is far above any real meme yet well below such a bomb, so
 # Pillow raises DecompressionBombError (caught below) instead of crunching it.
 Image.MAX_IMAGE_PIXELS = 50_000_000
+
+# Gallery cards render a small WEBP thumbnail instead of the full-size original
+# so browsing a library of thousands of memes stays light.
+THUMBNAIL_MAX_SIZE = 320
+# Image/thumbnail bytes for a given id never change, so they can be cached hard.
+IMAGE_CACHE_CONTROL = "private, max-age=31536000, immutable"
 
 
 def get_db() -> Generator[Connection, None, None]:
@@ -128,11 +134,32 @@ def compute_image_phash(data: bytes) -> str:
         return str(imagehash.phash(image))
 
 
-def prepare_upload(*, filename: str | None, mime_type: str | None, data: bytes) -> tuple[str, str, str]:
-    """Validate image bytes and compute its content type, sha256, and perceptual hash.
+def generate_thumbnail(data: bytes) -> bytes:
+    """Produce a small WEBP thumbnail from raw image bytes.
 
-    Bundles the CPU-bound decode/hash pipeline so the caller can run it off the
-    event loop in a worker thread.
+    The image is scaled down (never up) to fit within a THUMBNAIL_MAX_SIZE box
+    while preserving aspect ratio and any transparency.
+
+    Args:
+        data: Raw image bytes.
+
+    Returns:
+        Encoded WEBP thumbnail bytes.
+    """
+    with Image.open(BytesIO(data)) as image:
+        has_alpha = image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info)
+        converted = image.convert("RGBA" if has_alpha else "RGB")
+        converted.thumbnail((THUMBNAIL_MAX_SIZE, THUMBNAIL_MAX_SIZE))
+        buffer = BytesIO()
+        converted.save(buffer, format="WEBP", quality=80)
+        return buffer.getvalue()
+
+
+def prepare_upload(*, filename: str | None, mime_type: str | None, data: bytes) -> tuple[str, str, str, bytes]:
+    """Validate image bytes and derive its content type, sha256, phash, and thumbnail.
+
+    Bundles the CPU-bound decode/hash/resize pipeline so the caller can run it
+    off the event loop in a worker thread.
 
     Args:
         filename: Original filename for error messages.
@@ -140,7 +167,8 @@ def prepare_upload(*, filename: str | None, mime_type: str | None, data: bytes) 
         data: Raw image bytes.
 
     Returns:
-        Tuple of (detected MIME type, sha256 hex digest, perceptual hash hex).
+        Tuple of (detected MIME type, sha256 hex digest, perceptual hash hex,
+        WEBP thumbnail bytes).
 
     Raises:
         HTTPException: On invalid size, format, decompression bomb, or animation.
@@ -148,7 +176,28 @@ def prepare_upload(*, filename: str | None, mime_type: str | None, data: bytes) 
     detected_mime_type = validate_image_bytes(filename=filename, mime_type=mime_type, data=data)
     sha256 = hashlib.sha256(data).hexdigest()
     phash = compute_image_phash(data)
-    return detected_mime_type, sha256, phash
+    thumbnail = generate_thumbnail(data)
+    return detected_mime_type, sha256, phash, thumbnail
+
+
+def cacheable_image_response(*, request: Request, content: bytes, media_type: str, sha256: str) -> Response:
+    """Return an immutable, ETag-tagged image response, or 304 when unchanged.
+
+    Args:
+        request: Incoming request, inspected for a matching If-None-Match header.
+        content: Image bytes to serve.
+        media_type: Response content type.
+        sha256: Stable content hash used as the (weak-free) ETag.
+
+    Returns:
+        A 200 response with cache headers, or a 304 response when the client's
+        cached ETag already matches.
+    """
+    etag = f'"{sha256}"'
+    headers = {"Cache-Control": IMAGE_CACHE_CONTROL, "ETag": etag}
+    if request.headers.get("if-none-match") == etag:
+        return Response(status_code=304, headers=headers)
+    return Response(content=content, media_type=media_type, headers=headers)
 
 
 @asynccontextmanager
@@ -189,10 +238,10 @@ async def upload_memes(files: list[UploadFile] = File(...), db: Connection = Dep
             if file.size is not None and file.size > MAX_FILE_BYTES:
                 raise HTTPException(status_code=413, detail=f"File too large: {file.filename or 'upload'}")
             data = await file.read()
-            # Pillow decode, phash (DCT), and sha256 are CPU-bound; run them in a
-            # worker thread so the event loop stays free for the pending-poll the
-            # UI depends on.
-            detected_mime_type, sha256, phash = await run_in_threadpool(
+            # Pillow decode, phash (DCT), sha256, and thumbnail encode are
+            # CPU-bound; run them in a worker thread so the event loop stays free
+            # for the pending-poll the UI depends on.
+            detected_mime_type, sha256, phash, thumbnail = await run_in_threadpool(
                 prepare_upload,
                 filename=file.filename,
                 mime_type=file.content_type,
@@ -206,6 +255,7 @@ async def upload_memes(files: list[UploadFile] = File(...), db: Connection = Dep
                 image_data=data,
                 uploaded_at=datetime.now(timezone.utc).isoformat(),
                 analysis_status="pending",
+                thumbnail_data=thumbnail,
             )
             items.append({"filename": file.filename, "status": "created", "id": meme.id})
         except DuplicateMemeError as exc:
@@ -242,12 +292,32 @@ def pending(db: Connection = Depends(get_db)) -> PendingOut:
 
 
 @app.get("/api/memes/{meme_id}/image", response_class=Response)
-def image(meme_id: int, db: Connection = Depends(get_db)) -> Response:
-    """Serve the raw image bytes for a meme with the correct content type."""
+def image(meme_id: int, request: Request, db: Connection = Depends(get_db)) -> Response:
+    """Serve the raw image bytes for a meme with the correct content type and caching."""
     meme = MemeRepository(db).get_full(meme_id)
     if not meme:
         raise HTTPException(status_code=404, detail="Not found")
-    return Response(content=meme.image_data, media_type=meme.mime_type)
+    return cacheable_image_response(
+        request=request,
+        content=meme.image_data,
+        media_type=meme.mime_type,
+        sha256=meme.sha256,
+    )
+
+
+@app.get("/api/memes/{meme_id}/thumbnail", response_class=Response)
+def thumbnail(meme_id: int, request: Request, db: Connection = Depends(get_db)) -> Response:
+    """Serve a meme's small WEBP thumbnail (falling back to the original) with caching."""
+    result = MemeRepository(db).get_thumbnail(meme_id)
+    if result is None:
+        raise HTTPException(status_code=404, detail="Not found")
+    content, media_type, sha256 = result
+    return cacheable_image_response(
+        request=request,
+        content=content,
+        media_type=media_type,
+        sha256=sha256,
+    )
 
 
 @app.get("/api/memes/{meme_id}", response_model=MemeOut)

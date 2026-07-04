@@ -140,6 +140,7 @@ class MemeRepository:
             "tags": kwargs.get("tags"),
             "analysis_status": kwargs.get("analysis_status", "pending"),
             "analysis_error": kwargs.get("analysis_error"),
+            "thumbnail_data": kwargs.get("thumbnail_data"),
         }
         try:
             cursor = self.db.execute(
@@ -157,9 +158,10 @@ class MemeRepository:
                     use_cases,
                     tags,
                     analysis_status,
-                    analysis_error
+                    analysis_error,
+                    thumbnail_data
                 )
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     payload["filename"],
@@ -175,6 +177,7 @@ class MemeRepository:
                     payload["tags"],
                     payload["analysis_status"],
                     payload["analysis_error"],
+                    payload["thumbnail_data"],
                 ),
             )
         except sqlite3.IntegrityError as exc:
@@ -200,6 +203,33 @@ class MemeRepository:
         if row is None:
             return None
         return self._row_to_meme(row)
+
+    def get_thumbnail(self, meme_id: int) -> tuple[bytes, str, str] | None:
+        """Fetch a meme's thumbnail bytes, media type, and sha256, or None if not found.
+
+        Serves the stored WEBP thumbnail when present and only reads the large
+        original BLOB as a fallback for rows created before thumbnails existed.
+
+        Args:
+            meme_id: ID of the meme whose thumbnail to fetch.
+
+        Returns:
+            Tuple of (image bytes, media type, sha256), or None if the meme
+            does not exist.
+        """
+        row = self.db.execute(
+            "SELECT thumbnail_data, sha256 FROM memes WHERE id = ?", (meme_id,)
+        ).fetchone()
+        if row is None:
+            return None
+        if row["thumbnail_data"] is not None:
+            return row["thumbnail_data"], "image/webp", row["sha256"]
+        fallback = self.db.execute(
+            "SELECT image_data, mime_type FROM memes WHERE id = ?", (meme_id,)
+        ).fetchone()
+        if fallback is None:
+            return None
+        return fallback["image_data"], fallback["mime_type"], row["sha256"]
 
     @staticmethod
     def _list_order_by(sort_by: SortBy, sort_order: SortOrder) -> str:

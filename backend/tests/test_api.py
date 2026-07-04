@@ -218,6 +218,46 @@ def test_upload_persists_phash(load_test_modules, image_bytes):
     db.close()
 
 
+def test_image_and_thumbnail_endpoints_serve_cached_bytes(load_test_modules, image_bytes):
+    """The image and thumbnail endpoints attach cache headers and answer If-None-Match with 304."""
+    modules = load_test_modules(api_key="")
+    main = modules.main
+
+    raw = image_bytes(color=(10, 120, 200))
+    with TestClient(main.app) as client:
+        upload = client.post(
+            "/api/memes/upload",
+            files=[("files", ("cached.png", raw, "image/png"))],
+        )
+        assert upload.status_code == 200
+        meme_id = upload.json()["items"][0]["id"]
+
+        thumb = client.get(f"/api/memes/{meme_id}/thumbnail")
+        assert thumb.status_code == 200
+        assert thumb.headers["content-type"] == "image/webp"
+        assert thumb.headers["cache-control"] == main.IMAGE_CACHE_CONTROL
+        assert thumb.content[:4] == b"RIFF" and thumb.content[8:12] == b"WEBP"
+        thumb_etag = thumb.headers["etag"]
+
+        thumb_cached = client.get(
+            f"/api/memes/{meme_id}/thumbnail",
+            headers={"If-None-Match": thumb_etag},
+        )
+        assert thumb_cached.status_code == 304
+
+        full = client.get(f"/api/memes/{meme_id}/image")
+        assert full.status_code == 200
+        assert full.headers["content-type"] == "image/png"
+        assert full.headers["cache-control"] == main.IMAGE_CACHE_CONTROL
+        image_cached = client.get(
+            f"/api/memes/{meme_id}/image",
+            headers={"If-None-Match": full.headers["etag"]},
+        )
+        assert image_cached.status_code == 304
+
+        assert client.get("/api/memes/99999/thumbnail").status_code == 404
+
+
 def test_list_memes_supports_sorting(load_test_modules, image_bytes):
     """GET /api/memes returns memes in the correct order for all sort_by/sort_order combinations."""
     modules = load_test_modules(api_key="")

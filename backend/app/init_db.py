@@ -94,7 +94,8 @@ def init_db() -> None:
                 analysis_error TEXT,
                 analysis_locked_at TEXT,
                 analysis_worker_id TEXT,
-                analysis_attempts INTEGER NOT NULL DEFAULT 0
+                analysis_attempts INTEGER NOT NULL DEFAULT 0,
+                thumbnail_data BLOB
                 )
                 """
         )
@@ -115,6 +116,12 @@ def init_db() -> None:
             table_name="memes",
             column_name="analysis_attempts",
             definition="analysis_attempts INTEGER NOT NULL DEFAULT 0",
+        )
+        _ensure_column(
+            db,
+            table_name="memes",
+            column_name="thumbnail_data",
+            definition="thumbnail_data BLOB",
         )
         _ensure_unique_sha256_index(db)
         db.execute(

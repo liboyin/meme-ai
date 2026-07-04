@@ -147,6 +147,28 @@ def test_validate_image_bytes_rejects_decompression_bomb(monkeypatch, load_test_
     assert bomb.value.status_code == 415
 
 
+def test_generate_thumbnail_downsizes_to_webp_preserving_aspect_and_alpha(load_test_modules):
+    """generate_thumbnail returns a WEBP scaled into the max box, keeping aspect ratio and alpha."""
+    modules = load_test_modules()
+    main = modules.main
+
+    wide = Image.new("RGB", (1000, 500), (10, 20, 30))
+    wide_buffer = BytesIO()
+    wide.save(wide_buffer, format="PNG")
+    wide_thumb = main.generate_thumbnail(wide_buffer.getvalue())
+    with Image.open(BytesIO(wide_thumb)) as thumb:
+        assert thumb.format == "WEBP"
+        # 1000x500 scaled so the longest side is THUMBNAIL_MAX_SIZE keeps the 2:1 ratio.
+        assert thumb.size == (main.THUMBNAIL_MAX_SIZE, main.THUMBNAIL_MAX_SIZE // 2)
+
+    transparent = Image.new("RGBA", (400, 400), (10, 20, 30, 128))
+    transparent_buffer = BytesIO()
+    transparent.save(transparent_buffer, format="PNG")
+    transparent_thumb = main.generate_thumbnail(transparent_buffer.getvalue())
+    with Image.open(BytesIO(transparent_thumb)) as thumb:
+        assert thumb.mode == "RGBA"
+
+
 def test_repository_edge_cases(load_test_modules, image_bytes):
     """Covers no-op operations, FTS search, tag parsing, and API payload structure."""
     modules = load_test_modules()
@@ -210,6 +232,41 @@ def test_repository_edge_cases(load_test_modules, image_bytes):
     assert repo._safe_parse_tags("not-json") == []
     assert repo._safe_parse_tags('{"oops": true}') == []
     assert repo._safe_parse_tags(["x"]) == ["x"]
+    db.close()
+
+
+def test_repository_get_thumbnail_prefers_thumbnail_and_falls_back(load_test_modules, image_bytes):
+    """get_thumbnail serves the stored WEBP when present and the original bytes for legacy rows."""
+    modules = load_test_modules()
+    modules.init_db.init_db()
+
+    db = modules.database.SessionLocal()
+    repo = modules.repository.MemeRepository(db)
+    raw, phash = image_bytes_with_phash(modules)
+
+    with_thumb = repo.create_meme(
+        filename="thumbed.png",
+        mime_type="image/png",
+        sha256="thumbed",
+        phash=phash,
+        image_data=raw,
+        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        analysis_status="done",
+        thumbnail_data=b"webp-thumbnail-bytes",
+    )
+    legacy = repo.create_meme(
+        filename="legacy.png",
+        mime_type="image/png",
+        sha256="legacy",
+        phash=phash,
+        image_data=raw,
+        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        analysis_status="done",
+    )
+
+    assert repo.get_thumbnail(with_thumb.id) == (b"webp-thumbnail-bytes", "image/webp", "thumbed")
+    assert repo.get_thumbnail(legacy.id) == (raw, "image/png", "legacy")
+    assert repo.get_thumbnail(999999) is None
     db.close()
 
 
@@ -376,6 +433,7 @@ def test_init_db_adds_queue_columns_and_indexes(load_test_modules):
     assert "analysis_locked_at" in columns
     assert "analysis_worker_id" in columns
     assert "analysis_attempts" in columns
+    assert "thumbnail_data" in columns
     assert "idx_memes_sha256_unique" in indexes
     assert "idx_memes_uploaded_at_sort" in indexes
     assert "idx_memes_filename_sort" in indexes

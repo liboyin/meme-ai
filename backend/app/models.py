@@ -22,3 +22,4 @@ class Meme:
     analysis_locked_at: str | None = None
     analysis_worker_id: str | None = None
     analysis_attempts: int = 0
+    thumbnail_data: bytes | None = None
