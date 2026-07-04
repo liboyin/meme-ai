@@ -113,12 +113,41 @@ class MemeRepository:
             return None
         return self._row_to_meme(row)
 
-    def create_meme(self, **kwargs: Any) -> Meme:
+    def create_meme(
+        self,
+        *,
+        filename: str,
+        mime_type: str,
+        sha256: str,
+        phash: str,
+        image_data: bytes,
+        uploaded_at: str,
+        description: str | None = None,
+        why_funny: str | None = None,
+        references: str | None = None,
+        use_cases: str | None = None,
+        tags: str | None = None,
+        analysis_status: str = "pending",
+        analysis_error: str | None = None,
+        thumbnail_data: bytes | None = None,
+    ) -> Meme:
         """Insert a new meme row and return the created Meme.
 
         Args:
-            **kwargs: Column values including filename, mime_type, sha256,
-                phash, image_data, uploaded_at, and optional analysis fields.
+            filename: Original upload filename.
+            mime_type: Detected image MIME type.
+            sha256: Hex sha256 digest of the image bytes.
+            phash: Perceptual hash hex string.
+            image_data: Raw image bytes.
+            uploaded_at: ISO-8601 upload timestamp.
+            description: Optional analysis description.
+            why_funny: Optional analysis explanation.
+            references: Optional analysis references.
+            use_cases: Optional analysis use cases.
+            tags: Optional JSON-encoded tag list.
+            analysis_status: Initial analysis status.
+            analysis_error: Optional initial analysis error.
+            thumbnail_data: Optional WEBP thumbnail bytes.
 
         Returns:
             The newly created Meme.
@@ -126,22 +155,6 @@ class MemeRepository:
         Raises:
             DuplicateMemeError: If a meme with the same sha256 already exists.
         """
-        payload = {
-            "filename": kwargs["filename"],
-            "mime_type": kwargs["mime_type"],
-            "sha256": kwargs["sha256"],
-            "phash": kwargs["phash"],
-            "image_data": kwargs["image_data"],
-            "uploaded_at": kwargs["uploaded_at"],
-            "description": kwargs.get("description"),
-            "why_funny": kwargs.get("why_funny"),
-            "references": kwargs.get("references"),
-            "use_cases": kwargs.get("use_cases"),
-            "tags": kwargs.get("tags"),
-            "analysis_status": kwargs.get("analysis_status", "pending"),
-            "analysis_error": kwargs.get("analysis_error"),
-            "thumbnail_data": kwargs.get("thumbnail_data"),
-        }
         try:
             cursor = self.db.execute(
                 """
@@ -164,27 +177,27 @@ class MemeRepository:
                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
-                    payload["filename"],
-                    payload["mime_type"],
-                    payload["sha256"],
-                    payload["phash"],
-                    payload["image_data"],
-                    payload["uploaded_at"],
-                    payload["description"],
-                    payload["why_funny"],
-                    payload["references"],
-                    payload["use_cases"],
-                    payload["tags"],
-                    payload["analysis_status"],
-                    payload["analysis_error"],
-                    payload["thumbnail_data"],
+                    filename,
+                    mime_type,
+                    sha256,
+                    phash,
+                    image_data,
+                    uploaded_at,
+                    description,
+                    why_funny,
+                    references,
+                    use_cases,
+                    tags,
+                    analysis_status,
+                    analysis_error,
+                    thumbnail_data,
                 ),
             )
         except sqlite3.IntegrityError as exc:
-            if "sha256" in (exc.args[0] or "").lower():
-                existing = self.get_by_sha256(payload["sha256"])
+            if exc.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
+                existing = self.get_by_sha256(sha256)
                 raise DuplicateMemeError(
-                    payload["sha256"],
+                    sha256,
                     existing_id=existing.id if existing is not None else None,
                 ) from exc
             raise

@@ -231,24 +231,25 @@ async def upload_memes(files: list[UploadFile] = File(...), db: Connection = Dep
     items = []
     single_file_request = len(files) == 1
     for file in files:
+        display_name = file.filename or "upload"
         try:
             # Reject oversized uploads from the multipart-declared size before
             # buffering the whole body into RAM. len(data) is still checked in
             # validate_image_bytes as a backstop when size is unavailable.
             if file.size is not None and file.size > MAX_FILE_BYTES:
-                raise HTTPException(status_code=413, detail=f"File too large: {file.filename or 'upload'}")
+                raise HTTPException(status_code=413, detail=f"File too large: {display_name}")
             data = await file.read()
             # Pillow decode, phash (DCT), sha256, and thumbnail encode are
             # CPU-bound; run them in a worker thread so the event loop stays free
             # for the pending-poll the UI depends on.
             detected_mime_type, sha256, phash, thumbnail = await run_in_threadpool(
                 prepare_upload,
-                filename=file.filename,
+                filename=display_name,
                 mime_type=file.content_type,
                 data=data,
             )
             meme = repo.create_meme(
-                filename=file.filename,
+                filename=display_name,
                 mime_type=detected_mime_type,
                 sha256=sha256,
                 phash=phash,
@@ -257,15 +258,15 @@ async def upload_memes(files: list[UploadFile] = File(...), db: Connection = Dep
                 analysis_status="pending",
                 thumbnail_data=thumbnail,
             )
-            items.append({"filename": file.filename, "status": "created", "id": meme.id})
+            items.append({"filename": display_name, "status": "created", "id": meme.id})
         except DuplicateMemeError as exc:
             if single_file_request:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc
-            items.append({"filename": file.filename, "status": "error", "error": str(exc)})
+            items.append({"filename": display_name, "status": "error", "error": str(exc)})
         except HTTPException as exc:
             if single_file_request:
                 raise exc
-            items.append({"filename": file.filename, "status": "error", "error": exc.detail})
+            items.append({"filename": display_name, "status": "error", "error": exc.detail})
     return UploadOut(items=[UploadItemResult.model_validate(i) for i in items])
 
 
