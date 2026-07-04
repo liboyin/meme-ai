@@ -273,21 +273,18 @@ async def analyze_image(image_bytes: bytes, mime_type: str) -> dict:
         return _normalise_analysis_payload(data)
 
 
-async def llm_rank(query: str, candidates: list[dict]) -> list[dict]:
-    """Re-rank meme search candidates by semantic relevance using the LLM.
-
-    Processes candidates in chunks of 15, scoring each on a 0-10 scale.
+async def _rank_chunk(query: str, chunk: list[dict]) -> list[dict]:
+    """Score one chunk of candidates against the query, bounded by the shared semaphore.
 
     Args:
         query: The user's search query.
-        candidates: List of meme metadata dicts from FTS search.
+        chunk: Up to 15 candidate meme metadata dicts.
 
     Returns:
-        Candidates sorted by descending relevance score.
+        Parsed ``{id, score, reason}`` dicts for the chunk, or an empty list when
+        the request or its parsing fails.
     """
-    results: list[dict] = []
-    for idx in range(0, len(candidates), 15):
-        chunk = candidates[idx : idx + 15]
+    async with semaphore:
         try:
             payload = [
                 {
@@ -325,11 +322,12 @@ async def llm_rank(query: str, candidates: list[dict]) -> list[dict]:
                 messages=messages,
             )
             arr = parsed if isinstance(parsed, list) else parsed.get("results", [])
+            chunk_results: list[dict] = []
             for item in arr:
                 if "id" not in item or "score" not in item:
                     continue
                 try:
-                    results.append(
+                    chunk_results.append(
                         {
                             "id": int(item["id"]),
                             "score": float(item["score"]),
@@ -338,14 +336,34 @@ async def llm_rank(query: str, candidates: list[dict]) -> list[dict]:
                     )
                 except (TypeError, ValueError):
                     logger.warning("Skipping malformed LLM ranking item: %r", item)
+            return chunk_results
         except Exception as exc:
             logger.warning("LLM rank batch failed: %s", exc)
+            return []
+
+
+async def llm_rank(query: str, candidates: list[dict]) -> list[dict]:
+    """Re-rank meme search candidates by semantic relevance using the LLM.
+
+    Scores candidates in chunks of 15 on a 0-10 scale, issuing the chunk
+    requests concurrently (bounded by the shared semaphore) so a large shortlist
+    does not serialise into minutes of latency.
+
+    Args:
+        query: The user's search query.
+        candidates: List of meme metadata dicts from FTS search.
+
+    Returns:
+        Candidates sorted by descending relevance score, each id appearing once.
+    """
+    chunks = [candidates[idx : idx + 15] for idx in range(0, len(candidates), 15)]
+    chunk_results = await asyncio.gather(*(_rank_chunk(query, chunk) for chunk in chunks))
 
     # Dedupe by id keeping the best score. The prompt asks the model to return
     # each candidate once, but a repeated id would otherwise surface the same
     # meme twice (and collide on React keys) in AI search results.
     best_by_id: dict[int, dict] = {}
-    for item in results:
+    for item in (item for chunk in chunk_results for item in chunk):
         existing = best_by_id.get(item["id"])
         if existing is None or item["score"] > existing["score"]:
             best_by_id[item["id"]] = item

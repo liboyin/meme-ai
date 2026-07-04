@@ -535,6 +535,47 @@ async def test_analyze_and_store_handles_missing_and_failed_analysis(monkeypatch
 
 
 @pytest.mark.anyio
+async def test_analyze_and_store_gives_up_after_max_attempts(monkeypatch, load_test_modules):
+    """A meme reclaimed past the attempt cap is marked errored instead of analysed again."""
+    modules = load_test_modules()
+    modules.init_db.init_db()
+
+    db = modules.database.SessionLocal()
+    repo = modules.repository.MemeRepository(db)
+    raw, phash = image_bytes_with_phash(modules)
+    meme = repo.create_meme(
+        filename="poison.png",
+        mime_type="image/png",
+        sha256="poison",
+        phash=phash,
+        image_data=raw,
+        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        analysis_status="pending",
+    )
+    db.execute(
+        "UPDATE memes SET analysis_attempts = ? WHERE id = ?",
+        (modules.analysis.MAX_ANALYSIS_ATTEMPTS, meme.id),
+    )
+    db.commit()
+    db.close()
+
+    async def unexpected_call(*_args, **_kwargs):
+        raise AssertionError("analyze_image must not run once the attempt cap is reached")
+
+    monkeypatch.setattr(modules.analysis, "analyze_image", unexpected_call)
+    await modules.analysis.analyze_and_store(meme.id)
+
+    db = modules.database.SessionLocal()
+    repo = modules.repository.MemeRepository(db)
+    stored = repo.get_full(meme.id)
+    assert stored.analysis_status == "error"
+    assert stored.analysis_error == (
+        f"Analysis abandoned after {modules.analysis.MAX_ANALYSIS_ATTEMPTS} attempts."
+    )
+    db.close()
+
+
+@pytest.mark.anyio
 async def test_manual_metadata_update_is_not_overwritten_by_late_analysis(monkeypatch, load_test_modules):
     """A manual update that completes before slow LLM analysis finishes takes precedence."""
     modules = load_test_modules()
@@ -614,41 +655,50 @@ def test_worker_build_worker_id_returns_hostname_prefix(load_test_modules):
 
 
 @pytest.mark.anyio
-async def test_worker_process_next_pending_claims_and_analyzes(load_test_modules, image_bytes):
-    """process_next_pending claims a queued meme and stores completed analysis."""
+async def test_worker_process_pending_batch_claims_and_analyzes_concurrently(load_test_modules, image_bytes):
+    """process_pending_batch claims up to batch_size queued memes and stores each analysis."""
     modules = load_test_modules()
     modules.init_db.init_db()
 
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
-    raw = image_bytes()
-    phash = modules.main.compute_image_phash(raw)
-    meme = repo.create_meme(
-        filename="worker-done.png",
-        mime_type="image/png",
-        sha256="worker-done-hash",
-        phash=phash,
-        image_data=raw,
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
-        analysis_status="pending",
-    )
+    meme_ids = []
+    for index, color in enumerate([(255, 0, 0), (0, 255, 0), (0, 0, 255)]):
+        raw = image_bytes(color=color)
+        meme = repo.create_meme(
+            filename=f"worker-{index}.png",
+            mime_type="image/png",
+            sha256=f"worker-hash-{index}",
+            phash=modules.main.compute_image_phash(raw),
+            image_data=raw,
+            uploaded_at=datetime.now(timezone.utc).isoformat(),
+            analysis_status="pending",
+        )
+        meme_ids.append(meme.id)
     db.close()
 
-    processed = await modules.worker.process_next_pending(
+    processed = await modules.worker.process_pending_batch(
         worker_id="unit-worker",
         stale_lock_seconds=900,
+        batch_size=3,
     )
+    assert processed == 3
 
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
-    stored = repo.get_full(meme.id)
-    assert processed is True
-    assert stored.analysis_status == "done"
-    assert stored.description == "Distracted partner eye-roll meme."
-    assert stored.analysis_locked_at is None
-    assert stored.analysis_worker_id is None
-    assert stored.analysis_attempts == 1
+    for meme_id in meme_ids:
+        stored = repo.get_full(meme_id)
+        assert stored.analysis_status == "done"
+        assert stored.description == "Distracted partner eye-roll meme."
+        assert stored.analysis_locked_at is None
+        assert stored.analysis_worker_id is None
+        assert stored.analysis_attempts == 1
     db.close()
+
+    empty_pass = await modules.worker.process_pending_batch(
+        worker_id="unit-worker", stale_lock_seconds=900, batch_size=3
+    )
+    assert empty_pass == 0  # a follow-up pass over an already-drained queue claims nothing
 
 
 @pytest.mark.anyio
@@ -692,17 +742,17 @@ async def test_run_worker_exits_immediately_when_stop_event_already_set(load_tes
 
 @pytest.mark.anyio
 async def test_run_worker_returns_after_single_poll_when_once_flag_set(monkeypatch, load_test_modules):
-    """run_worker returns immediately after one process_next_pending call when once=True."""
+    """run_worker returns immediately after one process_pending_batch call when once=True."""
     modules = load_test_modules()
     modules.init_db.init_db()
 
     poll_count = {"value": 0}
 
-    async def fake_process(*, worker_id, stale_lock_seconds):
+    async def fake_process(*, worker_id, stale_lock_seconds, batch_size):
         poll_count["value"] += 1
-        return False
+        return 0
 
-    monkeypatch.setattr(modules.worker, "process_next_pending", fake_process)
+    monkeypatch.setattr(modules.worker, "process_pending_batch", fake_process)
 
     await modules.worker.run_worker(
         worker_id="once-worker",
