@@ -9,8 +9,18 @@ services:
       - DB_PATH=/data/memes.db
     volumes:
       - meme_data:/data
+    # Bind to loopback only: nginx proxies /api, so the backend does not need
+    # to be reachable from the LAN. Keeps a debugging port without exposing the
+    # unauthenticated DELETE endpoints to other hosts.
     ports:
-      - "8000:8000"
+      - "127.0.0.1:8000:8000"
+    restart: unless-stopped
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8000/openapi.json')"]
+      interval: 30s
+      timeout: 3s
+      retries: 3
+      start_period: 10s
 
   worker:
     build:
@@ -24,16 +34,20 @@ services:
     volumes:
       - meme_data:/data
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
+    restart: unless-stopped
 
   frontend:
     build:
       context: .
       dockerfile: Dockerfile.frontend
     depends_on:
-      - backend
+      backend:
+        condition: service_healthy
     ports:
       - "80:80"
+    restart: unless-stopped
 
 volumes:
   meme_data:
