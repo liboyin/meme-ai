@@ -90,6 +90,21 @@ def test_upload_rejects_single_invalid_file_with_415(load_test_modules):
     assert "Unsupported file type" in response.json()["detail"]
 
 
+def test_upload_rejects_oversized_file_with_413(load_test_modules):
+    """A single file over the size cap is rejected with 413 before it is buffered and decoded."""
+    modules = load_test_modules(api_key="")
+    main = modules.main
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/memes/upload",
+            files=[("files", ("huge.png", b"x" * (main.MAX_FILE_BYTES + 1), "image/png"))],
+        )
+
+    assert response.status_code == 413
+    assert "File too large" in response.json()["detail"]
+
+
 def test_multi_upload_allows_partial_success(load_test_modules, image_bytes):
     """A batch upload with one valid and one invalid file returns 200 with per-item status."""
     modules = load_test_modules(api_key="test-key")

@@ -8,6 +8,7 @@ from typing import Annotated
 
 import imagehash
 from fastapi import Depends, FastAPI, File, HTTPException, Query, UploadFile
+from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from PIL import Image, UnidentifiedImageError
@@ -39,6 +40,12 @@ ALLOWED_MIME = {
     "WEBP": "image/webp",
 }
 
+# Cap the pixel count Pillow will decode. A 2 MB file can hold a gigapixel
+# "decompression bomb" PNG that would otherwise exhaust CPU/RAM when decoded.
+# 50 megapixels is far above any real meme yet well below such a bomb, so
+# Pillow raises DecompressionBombError (caught below) instead of crunching it.
+Image.MAX_IMAGE_PIXELS = 50_000_000
+
 
 def get_db() -> Generator[Connection, None, None]:
     """Yield a SQLite connection for FastAPI dependency injection, closing it after use."""
@@ -67,14 +74,18 @@ def validate_image_bytes(*, filename: str | None, mime_type: str | None, data: b
 
     Args:
         filename: Original filename for error messages.
-        mime_type: Declared MIME type to cross-check against detected format.
+        mime_type: Declared MIME type. Deliberately ignored: Pillow's detected
+            format is the ground truth, so a valid image sent with a wrong or
+            generic content type (e.g. application/octet-stream) is still
+            accepted.
         data: Raw image bytes.
 
     Returns:
         The detected MIME type string.
 
     Raises:
-        HTTPException: On invalid size (413), unsupported format (415), or animation (415).
+        HTTPException: On invalid size (413), or on an unsupported format,
+            oversized/decompression-bomb image, or animation (415).
     """
     if len(data) > MAX_FILE_BYTES:
         raise HTTPException(status_code=413, detail=f"File too large: {filename or 'upload'}")
@@ -83,14 +94,14 @@ def validate_image_bytes(*, filename: str | None, mime_type: str | None, data: b
         with Image.open(BytesIO(data)) as image:
             detected_format = image.format
             image.verify()
-    except UnidentifiedImageError as exc:
+    except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
         raise HTTPException(status_code=415, detail=f"Unsupported file type: {filename or 'upload'}") from exc
 
     try:
         with Image.open(BytesIO(data)) as image:
             frame_count = getattr(image, "n_frames", 1)
             is_animated = bool(getattr(image, "is_animated", False) or frame_count > 1)
-    except UnidentifiedImageError as exc:
+    except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
         raise HTTPException(status_code=415, detail=f"Unsupported file type: {filename or 'upload'}") from exc
 
     if detected_format not in ALLOWED_MIME:
@@ -117,6 +128,29 @@ def compute_image_phash(data: bytes) -> str:
         return str(imagehash.phash(image))
 
 
+def prepare_upload(*, filename: str | None, mime_type: str | None, data: bytes) -> tuple[str, str, str]:
+    """Validate image bytes and compute its content type, sha256, and perceptual hash.
+
+    Bundles the CPU-bound decode/hash pipeline so the caller can run it off the
+    event loop in a worker thread.
+
+    Args:
+        filename: Original filename for error messages.
+        mime_type: Declared MIME type (ignored; see ``validate_image_bytes``).
+        data: Raw image bytes.
+
+    Returns:
+        Tuple of (detected MIME type, sha256 hex digest, perceptual hash hex).
+
+    Raises:
+        HTTPException: On invalid size, format, decompression bomb, or animation.
+    """
+    detected_mime_type = validate_image_bytes(filename=filename, mime_type=mime_type, data=data)
+    sha256 = hashlib.sha256(data).hexdigest()
+    phash = compute_image_phash(data)
+    return detected_mime_type, sha256, phash
+
+
 @asynccontextmanager
 async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
     """Application lifespan handler that initialises the database."""
@@ -126,7 +160,16 @@ async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
 
 
 app = FastAPI(title="Meme Organiser", lifespan=lifespan)
-app.add_middleware(CORSMiddleware, allow_origins=["*"], allow_methods=["*"], allow_headers=["*"])
+# The production frontend is served same-origin through nginx, and the Vite dev
+# server proxies /api, so cross-origin access is only expected from a developer
+# hitting the API directly from the Vite origin. Enumerate those instead of "*"
+# so an arbitrary website cannot script the unauthenticated API in the browser.
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["http://localhost:5173", "http://127.0.0.1:5173"],
+    allow_methods=["*"],
+    allow_headers=["*"],
+)
 
 
 @app.post("/api/memes/upload", response_model=UploadOut)
@@ -140,8 +183,17 @@ async def upload_memes(files: list[UploadFile] = File(...), db: Connection = Dep
     single_file_request = len(files) == 1
     for file in files:
         try:
+            # Reject oversized uploads from the multipart-declared size before
+            # buffering the whole body into RAM. len(data) is still checked in
+            # validate_image_bytes as a backstop when size is unavailable.
+            if file.size is not None and file.size > MAX_FILE_BYTES:
+                raise HTTPException(status_code=413, detail=f"File too large: {file.filename or 'upload'}")
             data = await file.read()
-            detected_mime_type = validate_image_bytes(
+            # Pillow decode, phash (DCT), and sha256 are CPU-bound; run them in a
+            # worker thread so the event loop stays free for the pending-poll the
+            # UI depends on.
+            detected_mime_type, sha256, phash = await run_in_threadpool(
+                prepare_upload,
                 filename=file.filename,
                 mime_type=file.content_type,
                 data=data,
@@ -149,8 +201,8 @@ async def upload_memes(files: list[UploadFile] = File(...), db: Connection = Dep
             meme = repo.create_meme(
                 filename=file.filename,
                 mime_type=detected_mime_type,
-                sha256=hashlib.sha256(data).hexdigest(),
-                phash=compute_image_phash(data),
+                sha256=sha256,
+                phash=phash,
                 image_data=data,
                 uploaded_at=datetime.now(timezone.utc).isoformat(),
                 analysis_status="pending",

@@ -132,6 +132,21 @@ def test_validate_image_bytes_and_recent_status_snapshot(monkeypatch, load_test_
     assert result == "image/webp"
 
 
+def test_validate_image_bytes_rejects_decompression_bomb(monkeypatch, load_test_modules):
+    """A pixel-bomb image that Pillow refuses to decode returns 415, not an uncaught 500."""
+    modules = load_test_modules()
+    main = modules.main
+
+    install_image_open(
+        monkeypatch,
+        main,
+        Image.DecompressionBombError("image would exceed the pixel limit"),
+    )
+    with pytest.raises(HTTPException) as bomb:
+        main.validate_image_bytes(filename="bomb.png", mime_type="image/png", data=b"data")
+    assert bomb.value.status_code == 415
+
+
 def test_repository_edge_cases(load_test_modules, image_bytes):
     """Covers no-op operations, FTS search, tag parsing, and API payload structure."""
     modules = load_test_modules()
