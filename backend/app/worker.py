@@ -65,7 +65,7 @@ async def process_pending_batch(*, worker_id: str, stale_lock_seconds: int, batc
         [meme.id for meme in claimed],
         worker_id,
     )
-    await asyncio.gather(*(analyze_and_store(meme.id, worker_id=worker_id) for meme in claimed))
+    await asyncio.gather(*(analyze_and_store(meme, worker_id=worker_id) for meme in claimed))
     return len(claimed)
 
 

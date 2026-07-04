@@ -499,12 +499,10 @@ def test_init_db_rejects_legacy_duplicate_sha256_rows(load_test_modules):
 
 
 @pytest.mark.anyio
-async def test_analyze_and_store_handles_missing_and_failed_analysis(monkeypatch, load_test_modules):
-    """analyze_and_store is a no-op for unknown IDs and sets error status on analysis failure."""
+async def test_analyze_and_store_sets_error_status_on_analysis_failure(monkeypatch, load_test_modules):
+    """analyze_and_store marks the meme errored when the LLM analysis raises."""
     modules = load_test_modules()
     modules.init_db.init_db()
-
-    await modules.analysis.analyze_and_store(99999)
 
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
@@ -524,7 +522,7 @@ async def test_analyze_and_store_handles_missing_and_failed_analysis(monkeypatch
         raise RuntimeError("analysis crashed")
 
     monkeypatch.setattr(modules.analysis, "analyze_image", boom)
-    await modules.analysis.analyze_and_store(meme.id)
+    await modules.analysis.analyze_and_store(meme)
 
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
@@ -557,13 +555,14 @@ async def test_analyze_and_store_gives_up_after_max_attempts(monkeypatch, load_t
         (modules.analysis.MAX_ANALYSIS_ATTEMPTS, meme.id),
     )
     db.commit()
+    capped_meme = modules.repository.MemeRepository(db).get_full(meme.id)
     db.close()
 
     async def unexpected_call(*_args, **_kwargs):
         raise AssertionError("analyze_image must not run once the attempt cap is reached")
 
     monkeypatch.setattr(modules.analysis, "analyze_image", unexpected_call)
-    await modules.analysis.analyze_and_store(meme.id)
+    await modules.analysis.analyze_and_store(capped_meme)
 
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
@@ -611,7 +610,7 @@ async def test_manual_metadata_update_is_not_overwritten_by_late_analysis(monkey
 
     monkeypatch.setattr(modules.analysis, "analyze_image", slow_analysis)
 
-    task = asyncio.create_task(modules.analysis.analyze_and_store(meme.id))
+    task = asyncio.create_task(modules.analysis.analyze_and_store(meme))
     await analysis_started.wait()
 
     db = modules.database.SessionLocal()
