@@ -157,7 +157,7 @@ describe('MemeDetailModal', () => {
     expect(screen.queryByText('Meme detail')).toBeNull()
   })
 
-  it('renders details and calls close/delete handlers', () => {
+  it('renders details and requires confirmation before deleting', () => {
     const onClose = vi.fn()
     const onDelete = vi.fn()
 
@@ -182,7 +182,10 @@ describe('MemeDetailModal', () => {
       })
     )
 
+    // First click only arms the confirmation; the destructive call must not fire yet.
     fireEvent.click(screen.getByText('Delete meme'))
+    expect(onDelete).not.toHaveBeenCalled()
+    fireEvent.click(screen.getByText('Delete permanently'))
     expect(onDelete).toHaveBeenCalledWith(9)
 
     fireEvent.click(screen.getByText('Close'))
@@ -190,6 +193,64 @@ describe('MemeDetailModal', () => {
 
     expect(screen.getByText('broken analysis')).toBeTruthy()
     expect(screen.getByText('No tags yet.')).toBeTruthy()
+  })
+
+  it('cancels a pending delete without calling onDelete', () => {
+    const onDelete = vi.fn()
+
+    render(
+      createElement(MemeDetailModal, {
+        detailId: 9,
+        detail: {
+          filename: 'focus.png',
+          analysis_status: 'done',
+          analysis_error: null,
+          mime_type: 'image/png',
+          description: '',
+          why_funny: '',
+          references: '',
+          use_cases: '',
+          tags: []
+        },
+        detailLoading: false,
+        detailError: '',
+        onClose: vi.fn(),
+        onDelete
+      })
+    )
+
+    fireEvent.click(screen.getByText('Delete meme'))
+    fireEvent.click(screen.getByText('Keep meme'))
+    expect(onDelete).not.toHaveBeenCalled()
+    expect(screen.getByText('Delete meme')).toBeTruthy()
+  })
+
+  it('closes when the Escape key is pressed', () => {
+    const onClose = vi.fn()
+
+    render(
+      createElement(MemeDetailModal, {
+        detailId: 9,
+        detail: {
+          filename: 'focus.png',
+          analysis_status: 'done',
+          analysis_error: null,
+          mime_type: 'image/png',
+          description: '',
+          why_funny: '',
+          references: '',
+          use_cases: '',
+          tags: []
+        },
+        detailLoading: false,
+        detailError: '',
+        onClose,
+        onDelete: vi.fn()
+      })
+    )
+
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(onClose).toHaveBeenCalledTimes(1)
   })
 
   it('edits metadata, saves trimmed values, and closes on backdrop click', async () => {

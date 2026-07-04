@@ -232,6 +232,7 @@ describe('App', () => {
     expect(await screen.findByText('full detail')).toBeTruthy()
 
     fireEvent.click(screen.getByText('Delete meme'))
+    fireEvent.click(screen.getByText('Delete permanently'))
     expect(await screen.findByText('Your meme vault is empty')).toBeTruthy()
   })
 
@@ -327,6 +328,7 @@ describe('App', () => {
     expect(await screen.findByText('Could not load meme details.')).toBeTruthy()
 
     fireEvent.click(screen.getByText('Delete meme'))
+    fireEvent.click(screen.getByText('Delete permanently'))
     expect(await screen.findByText('Delete blocked.')).toBeTruthy()
   })
 

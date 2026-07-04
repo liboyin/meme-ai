@@ -28,10 +28,12 @@ export default function MemeDetailModal({
   onDelete
 }) {
   const [isEditing, setIsEditing] = useState(false)
+  const [confirmingDelete, setConfirmingDelete] = useState(false)
   const [form, setForm] = useState(buildFormState(detail))
 
   useEffect(() => {
     setIsEditing(false)
+    setConfirmingDelete(false)
   }, [detailId])
 
   useEffect(() => {
@@ -39,6 +41,19 @@ export default function MemeDetailModal({
       setForm(buildFormState(detail))
     }
   }, [detail, isEditing])
+
+  useEffect(() => {
+    if (detailId === null) {
+      return undefined
+    }
+    function handleKeyDown(event) {
+      if (event.key === 'Escape') {
+        onClose()
+      }
+    }
+    document.addEventListener('keydown', handleKeyDown)
+    return () => document.removeEventListener('keydown', handleKeyDown)
+  }, [detailId, onClose])
 
   if (detailId === null) {
     return null
@@ -62,7 +77,13 @@ export default function MemeDetailModal({
 
   return (
     <div className="modal" onClick={onClose}>
-      <div className="modalCard" onClick={(event) => event.stopPropagation()}>
+      <div
+        className="modalCard"
+        role="dialog"
+        aria-modal="true"
+        aria-label={detail?.filename ? `Meme detail: ${detail.filename}` : 'Meme detail'}
+        onClick={(event) => event.stopPropagation()}
+      >
         <div className="modalHeader">
           <div>
             <p className="eyebrow">Meme detail</p>
@@ -213,13 +234,40 @@ export default function MemeDetailModal({
                 </div>
               ) : null}
             </form>
-            <button
-              className="dangerButton"
-              onClick={() => onDelete(detailId)}
-              disabled={detailSaving}
-            >
-              Delete meme
-            </button>
+            {confirmingDelete ? (
+              <div className="deleteConfirm">
+                <p className="errorText">
+                  This permanently deletes the meme and its only stored copy. This cannot be undone.
+                </p>
+                <div className="detailActions">
+                  <button
+                    className="secondaryButton"
+                    type="button"
+                    onClick={() => setConfirmingDelete(false)}
+                    disabled={detailSaving}
+                  >
+                    Keep meme
+                  </button>
+                  <button
+                    className="dangerButton"
+                    type="button"
+                    onClick={() => onDelete(detailId)}
+                    disabled={detailSaving}
+                  >
+                    Delete permanently
+                  </button>
+                </div>
+              </div>
+            ) : (
+              <button
+                className="dangerButton"
+                type="button"
+                onClick={() => setConfirmingDelete(true)}
+                disabled={detailSaving}
+              >
+                Delete meme
+              </button>
+            )}
           </div>
         </div>
       </div>
