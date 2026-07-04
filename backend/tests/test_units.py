@@ -818,7 +818,7 @@ def test_llm_helpers_cover_validation_and_json_extraction(load_test_modules):
             "why_funny": " relatable ",
             "references": " meme canon ",
             "use_cases": " reply ",
-            "tags": [" wow ", "", 123],
+            "tags": [" wow ", "", 123, "wow", " 123 "],
         }
     ) == {
         "description": "dramatic stare",
@@ -935,3 +935,34 @@ async def test_llm_completion_fallback_and_ranking_edge_cases(monkeypatch, load_
         ],
     )
     assert results == [{"id": 1, "score": 9.5, "reason": "great match"}]
+
+
+@pytest.mark.anyio
+async def test_llm_rank_reads_results_wrapper_and_dedupes_ids(monkeypatch, load_test_modules):
+    """llm_rank reads a {"results": [...]} object payload and keeps only the best score per id.
+
+    A repeated id must not surface the same meme twice (nor collide on React keys)
+    in AI search, so the higher score wins.
+    """
+    modules = load_test_modules()
+    llm = modules.llm
+
+    async def fake_completion(*, messages, **_kwargs):
+        return {
+            "results": [
+                {"id": 1, "score": 3.0, "reason": "weak match"},
+                {"id": 1, "score": 8.0, "reason": "strong match"},
+                {"id": 2, "score": 5.0, "reason": "mid match"},
+            ]
+        }
+
+    monkeypatch.setattr(llm, "_create_json_completion", fake_completion)
+
+    results = await llm.llm_rank(
+        "dramatic",
+        [{"id": 1, "filename": "a.png"}, {"id": 2, "filename": "b.png"}],
+    )
+    assert results == [
+        {"id": 1, "score": 8.0, "reason": "strong match"},
+        {"id": 2, "score": 5.0, "reason": "mid match"},
+    ]

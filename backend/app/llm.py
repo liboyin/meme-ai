@@ -37,18 +37,27 @@ ANALYSIS_SCHEMA: dict[str, object] = {
     "required": ["description", "why_funny", "references", "use_cases", "tags"],
 }
 
+# OpenAI's json_schema response_format requires the root to be an object, so the
+# array of rankings is wrapped under "results". llm_rank already reads that key.
 RANKING_SCHEMA: dict[str, object] = {
-    "type": "array",
-    "items": {
-        "type": "object",
-        "additionalProperties": False,
-        "properties": {
-            "id": {"type": "integer"},
-            "score": {"type": "number"},
-            "reason": {"type": "string"},
+    "type": "object",
+    "additionalProperties": False,
+    "properties": {
+        "results": {
+            "type": "array",
+            "items": {
+                "type": "object",
+                "additionalProperties": False,
+                "properties": {
+                    "id": {"type": "integer"},
+                    "score": {"type": "number"},
+                    "reason": {"type": "string"},
+                },
+                "required": ["id", "score", "reason"],
+            },
         },
-        "required": ["id", "score", "reason"],
     },
+    "required": ["results"],
 }
 
 
@@ -111,12 +120,22 @@ def _normalise_analysis_payload(data: Any) -> dict[str, Any]:
     if not isinstance(tags, list):
         tags = []
 
+    # Dedupe tags so an LLM that repeats a tag cannot produce duplicate React
+    # keys downstream, matching the manual-edit normalisation in MemeIndexFieldsIn.
+    normalized_tags: list[str] = []
+    seen: set[str] = set()
+    for tag in tags:
+        text = str(tag).strip()
+        if text and text not in seen:
+            seen.add(text)
+            normalized_tags.append(text)
+
     return {
         "description": str(data.get("description", "")).strip(),
         "why_funny": str(data.get("why_funny", "")).strip(),
         "references": str(data.get("references", "")).strip(),
         "use_cases": str(data.get("use_cases", "")).strip(),
-        "tags": [str(tag).strip() for tag in tags if str(tag).strip()],
+        "tags": normalized_tags,
     }
 
 
@@ -222,9 +241,10 @@ async def analyze_image(image_bytes: bytes, mime_type: str) -> dict:
     async with semaphore:
         b64 = base64.b64encode(image_bytes).decode("utf-8")
         prompt = (
-            "Analyze this static meme image for a personal meme library."
-            "Describe what is visible, explain why it is funny (or meme-worthy), note any cultural/pop-culture references."
-            "suggest likely cases when this meme might be shared, and provide concise searchable tags."
+            "Analyze this static meme image for a personal meme library. "
+            "Describe what is visible, explain why it is funny (or meme-worthy), "
+            "note any cultural/pop-culture references, suggest likely cases when "
+            "this meme might be shared, and provide concise searchable tags."
         )
         prompt_part: ChatCompletionContentPartTextParam = {"type": "text", "text": prompt}
         image_part: ChatCompletionContentPartImageParam = {
@@ -320,4 +340,13 @@ async def llm_rank(query: str, candidates: list[dict]) -> list[dict]:
                     logger.warning("Skipping malformed LLM ranking item: %r", item)
         except Exception as exc:
             logger.warning("LLM rank batch failed: %s", exc)
-    return sorted(results, key=lambda x: x["score"], reverse=True)
+
+    # Dedupe by id keeping the best score. The prompt asks the model to return
+    # each candidate once, but a repeated id would otherwise surface the same
+    # meme twice (and collide on React keys) in AI search results.
+    best_by_id: dict[int, dict] = {}
+    for item in results:
+        existing = best_by_id.get(item["id"])
+        if existing is None or item["score"] > existing["score"]:
+            best_by_id[item["id"]] = item
+    return sorted(best_by_id.values(), key=lambda x: x["score"], reverse=True)
