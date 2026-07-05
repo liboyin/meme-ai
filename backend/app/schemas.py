@@ -5,12 +5,6 @@ from pydantic import BaseModel, ConfigDict, Field, field_validator
 from .models import parse_tags
 
 
-class ErrorBody(BaseModel):
-    """Envelope for error responses."""
-
-    error: dict
-
-
 class MemeOut(BaseModel):
     """Response model for a single meme's metadata.
 
