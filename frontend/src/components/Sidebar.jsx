@@ -68,7 +68,7 @@ export default function Sidebar({
         <div>
           <p className="dropTitle">Upload static memes</p>
           <p className="helperText">
-            Drag in PNG, JPEG, or WEBP files, or pick up to 50 at once.
+            Drag in PNG, JPEG, or WEBP files, or pick up to 100 at once.
           </p>
         </div>
         <label className="primaryButton">

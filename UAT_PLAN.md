@@ -59,7 +59,7 @@ All fixtures live under `assets/` in the repository root. No generation step is 
 | `valid_medium.jpg` | 118 KB | Happy-path upload (secondary) |
 | `valid_large.jpg` | 809 KB | Third distinct happy-path upload |
 | `valid_webp.webp` | 143 KB | WEBP acceptance |
-| `too_big.png` | 2.4 MB | 413 path (exceeds 1.5 MB limit) |
+| `too_big.png` | 2.4 MB | 413 path (exceeds 2 MB limit) |
 | `animated.gif` | 1.5 MB | 415 path (animated rejection) |
 | `svg_disguised.png` | 114 B | MIME-vs-bytes mismatch rejection (SVG content, `.png` extension) |
 | `duplicate.jpeg` | 21 KB | 409 duplicate-SHA path (byte-identical to `valid_small.jpeg`) |
@@ -114,9 +114,9 @@ card appears; library size unchanged. (`POST` returns 413 for single-file path.)
 library size increments by only 1.
 
 #### UP-07 — Size-limit enforcement at batch boundary
-**Steps:** Submit 51 tiny files in one request.
+**Steps:** Submit 101 tiny files in one request.
 **Assert:** UI shows a server-side rejection; library size unchanged.
-(Confirms the 50-file per-request cap.)
+(Confirms the 100-file per-request cap; `POST` returns 413 with "Maximum 100 files per request".)
 
 #### UP-08 — Progress feedback is live
 **Steps:** Upload `assets/valid_large.jpg` and read progress-bar width at least three
@@ -151,8 +151,10 @@ request; change page size to reproduce if needed.
 **Steps:** Type into search input.
 **Assert:** Sort dropdown disappears; grid re-renders as search results.
 
-#### GA-06 — Lazy image loading
-**Assert:** Each `<img>` inside a grid card carries `loading="lazy"`.
+#### GA-06 — Lazy image loading and thumbnails
+**Assert:** Each `<img>` inside a grid card carries `loading="lazy"` and its `src`
+points at `GET /api/memes/{id}/thumbnail` (the WEBP thumbnail), not the full
+`/image`. Responses carry `Cache-Control: ...immutable` and an `ETag`.
 
 ### 4.3 Detail Modal & Metadata Edit (DM)
 
@@ -191,10 +193,13 @@ use_cases, tags = `"a, b, a, , c "`).
 user's unsaved values intact; removing the interference and re-clicking Save
 succeeds.
 
-#### DM-07 — Delete meme
-**Steps:** Open modal; click "Delete meme".
-**Assert:** `DELETE /api/memes/{id}` fires; returns `{deleted: true}`;
-modal closes; card disappears from grid; library size decrements.
+#### DM-07 — Delete meme (with confirmation)
+**Steps:** Open modal; click "Delete meme"; then click "Delete permanently" in the
+confirmation prompt.
+**Assert:** The first click only reveals a confirmation prompt and fires **no**
+request. After "Delete permanently", `DELETE /api/memes/{id}` fires; returns
+`{deleted: true}`; modal closes; card disappears from grid; library size
+decrements. Clicking "Keep meme" instead cancels without a request.
 
 #### DM-08 — Detail of pending meme
 **Steps:** Immediately after upload (before analysis completes), click the new card.
@@ -263,7 +268,7 @@ late AI responses for the previous query do not overwrite the new results.
 
 #### AN-01 — Pending count updates live (Lane A)
 **Pre:** Upload 3 memes.
-**Steps:** Observe sidebar "Pending/startup analysis" value over the next minute.
+**Steps:** Observe the sidebar "Pending analysis" value over the next minute.
 **Assert:**
 - `GET /api/memes/pending` fires every ≈3 s (tolerance ±1 s).
 - Value monotonically decreases from 3 to 0.
@@ -271,8 +276,8 @@ late AI responses for the previous query do not overwrite the new results.
 - Each card's badge transitions `pending → done` without page reload.
 
 #### AN-02 — Pulse banner visible while pending > 0
-**Assert:** Banner reading "N meme(s) being analysed, including startup recovery"
-is visible during polling; disappears when count hits 0. Screenshot recommended.
+**Assert:** Banner reading "N meme(s) queued for worker analysis" is visible
+during polling; disappears when count hits 0. Screenshot recommended.
 
 #### AN-03 — Resume on restart (Lane A, advanced)
 **Pre:** Upload 5 memes, immediately stop backend while several are still pending.
@@ -285,7 +290,7 @@ manual-only test and skip.)
 
 #### LU-01 — Upload still succeeds, analysis errors
 **Pre:** Backend started with `OPENAI_API_KEY` unset.
-**Steps:** Upload `valid_small.png`.
+**Steps:** Upload `assets/valid_small.jpeg`.
 **Assert:** Meme is created; its `analysis_status` becomes `error` (not
 `pending` indefinitely); `analysis_error` references unavailable LLM.
 
@@ -312,9 +317,11 @@ card truncates to one-line preview.
 count reflects sum correctly.
 
 #### RO-04 — Keyboard access
-**Steps:** Tab through sidebar controls; Enter opens a card; Esc — does it close the modal?
-**Assert:** Record findings; file any gap under Issues rather than failing,
-since this may not be a stated requirement.
+**Steps:** Tab through sidebar controls; Enter opens a card; press Esc with the modal open.
+**Assert:** Esc closes the detail modal (it registers an Escape key handler and
+exposes `role="dialog"`/`aria-modal="true"`). Record any remaining gaps (e.g.
+focus trapping, focus return to the originating card) under Issues rather than
+failing, since those remain nice-to-haves.
 
 ---
 
