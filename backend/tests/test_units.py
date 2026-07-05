@@ -1,7 +1,7 @@
 import asyncio
 import json
 import signal
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -197,7 +197,7 @@ def test_repository_edge_cases(load_test_modules, image_bytes):
         sha256="abc123",
         phash=created_phash,
         image_data=created_bytes,
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        uploaded_at=datetime.now(UTC).isoformat(),
         description="already indexed",
         why_funny="because timing",
         references="internet culture",
@@ -211,7 +211,7 @@ def test_repository_edge_cases(load_test_modules, image_bytes):
         sha256="def456",
         phash=pending_phash,
         image_data=pending_bytes,
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="pending",
     )
 
@@ -260,7 +260,7 @@ def test_repository_get_thumbnail_prefers_thumbnail_and_falls_back(load_test_mod
         sha256="thumbed",
         phash=phash,
         image_data=raw,
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="done",
         thumbnail_data=b"webp-thumbnail-bytes",
     )
@@ -270,7 +270,7 @@ def test_repository_get_thumbnail_prefers_thumbnail_and_falls_back(load_test_mod
         sha256="legacy",
         phash=phash,
         image_data=raw,
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="done",
     )
 
@@ -296,7 +296,7 @@ def test_repository_rejects_duplicate_sha256(load_test_modules):
         sha256="same-hash",
         phash=first_phash,
         image_data=first_bytes,
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="pending",
     )
 
@@ -307,7 +307,7 @@ def test_repository_rejects_duplicate_sha256(load_test_modules):
             sha256="same-hash",
             phash=second_phash,
             image_data=second_bytes,
-            uploaded_at=datetime.now(timezone.utc).isoformat(),
+            uploaded_at=datetime.now(UTC).isoformat(),
             analysis_status="pending",
         )
 
@@ -337,7 +337,7 @@ def test_repository_claim_pending_analysis_locks_queue_rows(load_test_modules):
             sha256=sha256,
             phash=phash,
             image_data=raw,
-            uploaded_at=datetime.now(timezone.utc).isoformat(),
+            uploaded_at=datetime.now(UTC).isoformat(),
             analysis_status="pending",
         )
 
@@ -523,7 +523,7 @@ async def test_analyze_and_store_sets_error_status_on_analysis_failure(monkeypat
         sha256="oops",
         phash=phash,
         image_data=raw,
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="pending",
     )
     db.close()
@@ -557,7 +557,7 @@ async def test_analyze_and_store_gives_up_after_max_attempts(monkeypatch, load_t
         sha256="poison",
         phash=phash,
         image_data=raw,
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="pending",
     )
     db.execute(
@@ -599,7 +599,7 @@ async def test_manual_metadata_update_is_not_overwritten_by_late_analysis(monkey
         sha256="manual-wins",
         phash=phash,
         image_data=raw,
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="pending",
     )
     db.close()
@@ -680,7 +680,7 @@ async def test_worker_process_pending_batch_claims_and_analyzes_concurrently(loa
             sha256=f"worker-hash-{index}",
             phash=modules.main.compute_image_phash(raw),
             image_data=raw,
-            uploaded_at=datetime.now(timezone.utc).isoformat(),
+            uploaded_at=datetime.now(UTC).isoformat(),
             analysis_status="pending",
         )
         meme_ids.append(meme.id)
@@ -897,7 +897,7 @@ def test_update_search_fields_marks_errored_meme_as_done(load_test_modules):
         sha256="errored-hash",
         phash=phash,
         image_data=raw,
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="error",
         analysis_error="LLM features are unavailable because OPENAI_API_KEY is not configured.",
     )

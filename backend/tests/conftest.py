@@ -99,7 +99,16 @@ def load_test_modules(monkeypatch, tmp_path):
         monkeypatch.setenv("OPENAI_MODEL", "fake-model")
         monkeypatch.setenv("OPENAI_API_KEY", api_key)
 
-        from backend.app import analysis, config, database, init_db, llm, main, repository, worker
+        from backend.app import (
+            analysis,
+            config,
+            database,
+            init_db,
+            llm,
+            main,
+            repository,
+            worker,
+        )
 
         # Settings are read through config.get_settings(); clearing its cache makes
         # every module pick up this test's environment without reloading them.

@@ -27,8 +27,17 @@ dev = [
   "ruff==0.15.8",
 ]
 
+[tool.ruff.lint]
+# Layer isort, bugbear, pyupgrade, simplify, and comprehension rules on top of
+# ruff's default pycodestyle-error + pyflakes selection.
+extend-select = ["I", "B", "UP", "SIM", "C4"]
+
+[tool.ruff.lint.flake8-bugbear]
+# FastAPI dependency markers are meant to be used as call-in-default arguments.
+extend-immutable-calls = ["fastapi.Depends", "fastapi.File", "fastapi.Query"]
+
 [tool.mypy]
-files = ["backend/app"]
+files = ["backend/app", "backend/tests"]
 check_untyped_defs = true
 disallow_untyped_defs = true
 ignore_missing_imports = true
@@ -36,6 +45,11 @@ strict_optional = true
 warn_redundant_casts = true
 warn_unused_configs = true
 warn_unused_ignores = true
+
+# Test functions are intentionally left unannotated; still type-check their bodies.
+[[tool.mypy.overrides]]
+module = "backend.tests.*"
+disallow_untyped_defs = false
 
 [tool.pytest.ini_options]
 testpaths = ["backend"]

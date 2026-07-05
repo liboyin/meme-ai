@@ -6,7 +6,6 @@ from .llm import LLM_UNAVAILABLE_MESSAGE, analyze_image
 from .models import Meme
 from .repository import MemeRepository
 
-
 logger = logging.getLogger(__name__)
 
 # A meme that crashes the worker mid-analysis stays pending and is reclaimed

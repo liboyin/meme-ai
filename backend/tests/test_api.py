@@ -1,7 +1,7 @@
 import asyncio
 import hashlib
 import time
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
@@ -422,7 +422,7 @@ def test_worker_processes_memes_left_pending_before_restart(load_test_modules, i
         sha256=hashlib.sha256(raw_bytes).hexdigest(),
         phash=main.compute_image_phash(raw_bytes),
         image_data=raw_bytes,
-        uploaded_at=datetime.now(timezone.utc).isoformat(),
+        uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="pending",
     )
     db.close()

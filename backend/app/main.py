@@ -1,7 +1,7 @@
 import hashlib
 from collections.abc import AsyncGenerator, Generator
 from contextlib import asynccontextmanager
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from io import BytesIO
 from sqlite3 import Connection
 from typing import Annotated
@@ -16,7 +16,7 @@ from PIL import Image, UnidentifiedImageError
 from .config import get_settings
 from .database import SessionLocal
 from .init_db import init_db
-from .llm import LLMUnavailableError, LLM_UNAVAILABLE_MESSAGE, close_client, llm_rank
+from .llm import LLM_UNAVAILABLE_MESSAGE, LLMUnavailableError, close_client, llm_rank
 from .models import parse_tags
 from .repository import DuplicateMemeError, MemeRepository, SortBy, SortOrder
 from .schemas import (
@@ -32,7 +32,6 @@ from .schemas import (
     UploadItemResult,
     UploadOut,
 )
-
 
 MAX_FILE_BYTES = 2_000_000
 ALLOWED_MIME = {
@@ -54,7 +53,7 @@ THUMBNAIL_MAX_SIZE = 320
 IMAGE_CACHE_CONTROL = "private, max-age=31536000, immutable"
 
 
-def get_db() -> Generator[Connection, None, None]:
+def get_db() -> Generator[Connection]:
     """Yield a SQLite connection for FastAPI dependency injection, closing it after use."""
     db = SessionLocal()
     try:
@@ -202,7 +201,7 @@ def cacheable_image_response(*, request: Request, content: bytes, media_type: st
 
 
 @asynccontextmanager
-async def lifespan(_app: FastAPI) -> AsyncGenerator[None, None]:
+async def lifespan(_app: FastAPI) -> AsyncGenerator[None]:
     """Application lifespan handler that initialises the database."""
     init_db()
     yield
@@ -255,7 +254,7 @@ async def upload_memes(files: list[UploadFile] = File(...), db: Connection = Dep
                 sha256=sha256,
                 phash=phash,
                 image_data=data,
-                uploaded_at=datetime.now(timezone.utc).isoformat(),
+                uploaded_at=datetime.now(UTC).isoformat(),
                 analysis_status="pending",
                 thumbnail_data=thumbnail,
             )

@@ -1,18 +1,18 @@
 import argparse
 import asyncio
+import contextlib
 import logging
 import signal
 import socket
 import uuid
 from collections.abc import Sequence
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta
 
 from .analysis import analyze_and_store
 from .database import SessionLocal
 from .init_db import init_db
 from .llm import close_client
 from .repository import MemeRepository
-
 
 logger = logging.getLogger(__name__)
 DEFAULT_POLL_INTERVAL_SECONDS = 2.0
@@ -39,7 +39,7 @@ async def process_pending_batch(*, worker_id: str, stale_lock_seconds: int, batc
     Returns:
         The number of memes claimed and analysed in this pass.
     """
-    now = datetime.now(timezone.utc)
+    now = datetime.now(UTC)
     stale_before = (now - timedelta(seconds=stale_lock_seconds)).isoformat()
     claimed = []
     db = SessionLocal()
@@ -110,7 +110,7 @@ async def run_worker(
                 try:
                     await asyncio.wait_for(stop_event.wait(), timeout=poll_interval_seconds)
                     break
-                except asyncio.TimeoutError:
+                except TimeoutError:
                     pass
     finally:
         await close_client()
@@ -152,10 +152,9 @@ async def _run_with_signals(args: argparse.Namespace) -> None:
         logger.info("SIGTERM received; finishing current work and stopping.")
         stop_event.set()
 
-    try:
+    # add_signal_handler is unavailable on some loops (e.g. Windows/ProactorEventLoop).
+    with contextlib.suppress(NotImplementedError):
         loop.add_signal_handler(signal.SIGTERM, _on_sigterm)
-    except NotImplementedError:
-        pass
 
     await run_worker(
         worker_id=args.worker_id,
