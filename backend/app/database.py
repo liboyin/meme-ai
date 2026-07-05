@@ -1,6 +1,6 @@
 import sqlite3
 
-from .config import settings
+from .config import get_settings
 
 
 def _configure_connection(connection: sqlite3.Connection) -> sqlite3.Connection:
@@ -25,5 +25,5 @@ def SessionLocal() -> sqlite3.Connection:
     Returns:
         A configured SQLite connection.
     """
-    connection = sqlite3.connect(settings.db_path, check_same_thread=False)
+    connection = sqlite3.connect(get_settings().db_path, check_same_thread=False)
     return _configure_connection(connection)

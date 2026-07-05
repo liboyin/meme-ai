@@ -1,7 +1,6 @@
 """Shared pytest fixtures for backend tests."""
 
 import json
-from importlib import reload
 from io import BytesIO
 from types import SimpleNamespace
 
@@ -102,14 +101,11 @@ def load_test_modules(monkeypatch, tmp_path):
 
         from backend.app import analysis, config, database, init_db, llm, main, repository, worker
 
-        reload(config)
-        reload(database)
-        reload(init_db)
-        reload(repository)
-        reload(llm)
-        reload(analysis)
-        reload(worker)
-        reload(main)
+        # Settings are read through config.get_settings(); clearing its cache makes
+        # every module pick up this test's environment without reloading them.
+        config.get_settings.cache_clear()
+        # Reset the shared OpenAI client so a client from a previous test cannot leak in.
+        monkeypatch.setattr(llm, "_openai_client", None)
 
         if api_key:
             monkeypatch.setattr(llm, "_get_client", lambda: FakeClient())

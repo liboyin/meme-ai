@@ -13,7 +13,7 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
 from PIL import Image, UnidentifiedImageError
 
-from .config import settings
+from .config import get_settings
 from .database import SessionLocal
 from .init_db import init_db
 from .llm import LLMUnavailableError, LLM_UNAVAILABLE_MESSAGE, close_client, llm_rank
@@ -359,7 +359,7 @@ def fuzzy_search(q: str, db: Connection = Depends(get_db)) -> SearchOut:
 @app.post("/api/search/llm", response_model=SearchOut)
 async def ai_search(body: LlmSearchRequest, db: Connection = Depends(get_db)) -> SearchOut | JSONResponse:
     """Search memes using FTS5 pre-filtering followed by LLM re-ranking."""
-    if not settings.openai_api_key:
+    if not get_settings().openai_api_key:
         return llm_unavailable_response()
     repo = MemeRepository(db)
     short = repo.search_fts(body.query, limit=200)

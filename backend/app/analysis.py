@@ -1,6 +1,6 @@
 import logging
 
-from .config import settings
+from .config import get_settings
 from .database import SessionLocal
 from .llm import LLM_UNAVAILABLE_MESSAGE, analyze_image
 from .models import Meme
@@ -38,7 +38,7 @@ async def analyze_and_store(meme: Meme, *, worker_id: str | None = None) -> None
                 worker_id=worker_id,
             )
             return
-        if not settings.openai_api_key:
+        if not get_settings().openai_api_key:
             repo.set_error(meme.id, LLM_UNAVAILABLE_MESSAGE, worker_id=worker_id)
             return
         try:

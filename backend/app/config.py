@@ -1,3 +1,5 @@
+from functools import lru_cache
+
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
@@ -12,4 +14,15 @@ class Settings(BaseSettings):
     model_config = SettingsConfigDict(env_file=".env", extra="ignore")
 
 
-settings = Settings()
+@lru_cache
+def get_settings() -> Settings:
+    """Return the process-wide cached settings, read from the environment once.
+
+    Call sites read settings through this factory rather than a module-level
+    singleton, so tests can point the app at a fresh environment with
+    ``get_settings.cache_clear()`` instead of reloading every module.
+
+    Returns:
+        The cached Settings instance.
+    """
+    return Settings()

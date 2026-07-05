@@ -15,7 +15,7 @@ from openai.types.shared_params.response_format_json_schema import (
     ResponseFormatJSONSchema,
 )
 
-from .config import settings
+from .config import get_settings
 
 logger = logging.getLogger(__name__)
 semaphore = asyncio.Semaphore(3)
@@ -77,6 +77,7 @@ def _get_client() -> AsyncOpenAI:
         LLMUnavailableError: If OPENAI_API_KEY is not configured.
     """
     global _openai_client
+    settings = get_settings()
     if not settings.openai_api_key:
         raise LLMUnavailableError
     # Pass http_client explicitly to avoid the `proxies` kwarg that openai 1.52.x
@@ -206,7 +207,7 @@ async def _create_json_completion(
 
     try:
         response = await client.chat.completions.create(
-            model=settings.openai_model,
+            model=get_settings().openai_model,
             response_format=response_format,
             messages=messages,
         )
@@ -221,7 +222,7 @@ async def _create_json_completion(
     }
     fallback_messages = [*messages, fallback_message]
     response = await client.chat.completions.create(
-        model=settings.openai_model,
+        model=get_settings().openai_model,
         messages=fallback_messages,
     )
     content = response.choices[0].message.content or ""
