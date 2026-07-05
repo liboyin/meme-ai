@@ -169,8 +169,20 @@ def test_generate_thumbnail_downsizes_to_webp_preserving_aspect_and_alpha(load_t
         assert thumb.mode == "RGBA"
 
 
+def test_parse_tags_handles_json_lists_and_invalid_values(load_test_modules):
+    """parse_tags returns lists unchanged, decodes JSON arrays, and drops invalid input."""
+    from backend.app import models
+
+    assert models.parse_tags(["x", "y"]) == ["x", "y"]
+    assert models.parse_tags('["wow", "test"]') == ["wow", "test"]
+    assert models.parse_tags("not-json") == []
+    assert models.parse_tags('{"oops": true}') == []
+    assert models.parse_tags(None) == []
+    assert models.parse_tags(123) == []
+
+
 def test_repository_edge_cases(load_test_modules, image_bytes):
-    """Covers no-op operations, FTS search, tag parsing, and API payload structure."""
+    """Covers no-op operations and that metadata/search queries return MemeMetadata rows."""
     modules = load_test_modules()
     modules.init_db.init_db()
 
@@ -205,33 +217,31 @@ def test_repository_edge_cases(load_test_modules, image_bytes):
 
     assert repo._build_fts_query("wow wow test") == "wow* OR test*"
     assert repo.search_fts("!!!") == []
-    assert repo.search_fts("done")[0]["id"] == created.id
+    assert repo.search_fts("done")[0].id == created.id
     assert repo.delete(99999) is False
 
     repo.update_analysis(99999, {"description": "ignored"}, "done")
     repo.set_error(99999, "ignored")
 
     meta_item = repo.get_metadata(created.id)
-    assert meta_item["filename"] == "done.png"
-    assert meta_item["references"] == "internet culture"
+    assert meta_item.filename == "done.png"
+    assert meta_item.references == "internet culture"
+    # tags stay the raw stored JSON string in the data layer; the schema parses them.
+    assert meta_item.tags == json.dumps(["wow", "test"])
+    assert meta_item.rank is None
 
     pending_items = repo.pending_statuses()
     assert pending_items == [{"id": created.id + 1, "analysis_status": "pending"}]
 
     listed_items, total = repo.list_memes(page=1, page_size=10)
     assert total == 2
-    assert listed_items[0]["id"] == created.id + 1
-    assert listed_items[1].keys() == meta_item.keys()
-    assert listed_items[1]["references"] == "internet culture"
+    assert listed_items[0].id == created.id + 1
+    assert listed_items[1].references == "internet culture"
 
     fts_item = repo.search_fts("wow", limit=1)[0]
-    assert set(fts_item.keys()) == set(meta_item.keys()) | {"rank"}
-    assert fts_item["references"] == "internet culture"
-    assert isinstance(fts_item["tags"], list)
-
-    assert repo._safe_parse_tags("not-json") == []
-    assert repo._safe_parse_tags('{"oops": true}') == []
-    assert repo._safe_parse_tags(["x"]) == ["x"]
+    assert fts_item.references == "internet culture"
+    # search populates the BM25 relevance rank; metadata queries leave it None.
+    assert fts_item.rank is not None
     db.close()
 
 
@@ -387,28 +397,28 @@ def test_repository_list_memes_supports_requested_sort(load_test_modules, image_
 
     newest_first, total = repo.list_memes(page=1, page_size=10)
     assert total == 3
-    assert [item["filename"] for item in newest_first] == [
+    assert [item.filename for item in newest_first] == [
         "z-last.png",
         "m-middle.png",
         "a-first.png",
     ]
 
     oldest_first, _ = repo.list_memes(page=1, page_size=10, sort_by="uploaded_at", sort_order="asc")
-    assert [item["filename"] for item in oldest_first] == [
+    assert [item.filename for item in oldest_first] == [
         "a-first.png",
         "m-middle.png",
         "z-last.png",
     ]
 
     filename_sorted, _ = repo.list_memes(page=1, page_size=10, sort_by="filename", sort_order="asc")
-    assert [item["filename"] for item in filename_sorted] == [
+    assert [item.filename for item in filename_sorted] == [
         "a-first.png",
         "m-middle.png",
         "z-last.png",
     ]
 
     phash_sorted, _ = repo.list_memes(page=1, page_size=10, sort_by="phash", sort_order="asc")
-    assert [item["filename"] for item in phash_sorted] == [
+    assert [item.filename for item in phash_sorted] == [
         "a-first.png",
         "m-middle.png",
         "z-last.png",
@@ -905,9 +915,9 @@ def test_update_search_fields_marks_errored_meme_as_done(load_test_modules):
         },
     )
     assert updated is not None
-    assert updated["analysis_status"] == "done"
-    assert updated["analysis_error"] is None
-    assert updated["description"] == "User-provided description"
+    assert updated.analysis_status == "done"
+    assert updated.analysis_error is None
+    assert updated.description == "User-provided description"
     db.close()
 
 

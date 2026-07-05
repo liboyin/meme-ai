@@ -4,7 +4,7 @@ import sqlite3
 from collections.abc import Mapping
 from typing import Any, Literal
 
-from .models import Meme
+from .models import Meme, MemeMetadata
 
 FTS_TOKEN_PATTERN = re.compile(r"\w+", re.UNICODE)
 SortBy = Literal["uploaded_at", "filename", "phash"]
@@ -19,9 +19,10 @@ LIST_MEME_ORDER_BY: dict[tuple[SortBy, SortOrder], str] = {
     ("phash", "desc"): "phash DESC, id DESC",
 }
 
-# All columns except image_data, used by metadata-only queries.
+# The columns that populate MemeMetadata, used by metadata-only queries so the
+# large image and thumbnail BLOBs are never read.
 _METADATA_COLUMNS = (
-    'id, filename, mime_type, sha256, phash, uploaded_at,'
+    'id, filename, mime_type, sha256, uploaded_at,'
     ' description, why_funny, "references", use_cases, tags,'
     ' analysis_status, analysis_error'
 )
@@ -48,63 +49,18 @@ class MemeRepository:
         self.db = db
 
     @staticmethod
-    def _safe_parse_tags(tags: Any) -> list[Any]:
-        """Parse a tags value into a list, handling JSON strings and invalid data.
-
-        Args:
-            tags: A list, JSON string, or other value.
-
-        Returns:
-            A list of tag values, or an empty list on failure.
-        """
-        if isinstance(tags, list):
-            return tags
-        if not tags or not isinstance(tags, str):
-            return []
-        try:
-            parsed = json.loads(tags)
-        except (json.JSONDecodeError, TypeError):
-            return []
-        return parsed if isinstance(parsed, list) else []
-
-    @staticmethod
     def _row_to_meme(row: sqlite3.Row) -> Meme:
         """Convert a SQLite Row to a Meme dataclass instance."""
         return Meme(**dict(row))
 
-    @classmethod
-    def _api_payload(
-        cls,
-        meme: Mapping[str, Any],
-        *,
-        include_rank: bool = False,
-    ) -> dict[str, Any]:
-        """Build an API-ready dict from a meme row mapping.
+    @staticmethod
+    def _row_to_metadata(row: sqlite3.Row) -> MemeMetadata:
+        """Convert a metadata or search SQLite Row to a MemeMetadata dataclass.
 
-        Args:
-            meme: A dict-like row mapping from a database query.
-            include_rank: If True, include the rank/score field.
-
-        Returns:
-            Dict suitable for JSON serialisation in API responses.
+        Rows from metadata queries omit ``rank`` (it defaults to None); search
+        rows include a ``rank`` column aliased from the BM25 score.
         """
-        payload: dict[str, Any] = {
-            "id": meme.get("id"),
-            "filename": meme.get("filename"),
-            "mime_type": meme.get("mime_type"),
-            "sha256": meme.get("sha256"),
-            "uploaded_at": meme.get("uploaded_at"),
-            "description": meme.get("description"),
-            "why_funny": meme.get("why_funny"),
-            "references": meme.get("references"),
-            "use_cases": meme.get("use_cases"),
-            "tags": cls._safe_parse_tags(meme.get("tags")),
-            "analysis_status": meme.get("analysis_status"),
-            "analysis_error": meme.get("analysis_error"),
-        }
-        if include_rank:
-            payload["rank"] = meme.get("score")
-        return payload
+        return MemeMetadata(**dict(row))
 
     def get_by_sha256(self, sha256: str) -> Meme | None:
         """Fetch a meme by its sha256 hash, or None if not found."""
@@ -256,14 +212,14 @@ class MemeRepository:
         except KeyError as exc:
             raise ValueError(f"Unsupported meme sort: {sort_by} {sort_order}") from exc
 
-    def get_metadata(self, meme_id: int) -> dict | None:
+    def get_metadata(self, meme_id: int) -> MemeMetadata | None:
         """Fetch a single meme's metadata without loading image_data."""
         row = self.db.execute(
             f"SELECT {_METADATA_COLUMNS} FROM memes WHERE id = ?", (meme_id,)
         ).fetchone()
         if row is None:
             return None
-        return self._api_payload(dict(row))
+        return self._row_to_metadata(row)
 
     def list_memes(
         self,
@@ -272,8 +228,8 @@ class MemeRepository:
         *,
         sort_by: SortBy = "uploaded_at",
         sort_order: SortOrder = "desc",
-    ) -> tuple[list[dict], int]:
-        """Return a paginated list of meme metadata dicts and the total count.
+    ) -> tuple[list[MemeMetadata], int]:
+        """Return a paginated list of meme metadata and the total count.
 
         Args:
             page: 1-based page number.
@@ -282,7 +238,7 @@ class MemeRepository:
             sort_order: Ascending or descending.
 
         Returns:
-            Tuple of (list of meme API payloads, total meme count).
+            Tuple of (list of MemeMetadata, total meme count).
         """
         order_by = self._list_order_by(sort_by, sort_order)
         total_row = self.db.execute("SELECT COUNT(*) AS total FROM memes").fetchone()
@@ -295,7 +251,7 @@ class MemeRepository:
             """,
             (page_size, (page - 1) * page_size),
         ).fetchall()
-        return [self._api_payload(dict(row)) for row in rows], total
+        return [self._row_to_metadata(row) for row in rows], total
 
     def pending_statuses(self) -> list[dict]:
         """Return id and analysis_status for all pending or errored memes."""
@@ -416,7 +372,7 @@ class MemeRepository:
         if cursor.rowcount:
             self.db.commit()
 
-    def update_search_fields(self, meme_id: int, payload: Mapping[str, Any]) -> dict | None:
+    def update_search_fields(self, meme_id: int, payload: Mapping[str, Any]) -> MemeMetadata | None:
         """Overwrite a meme's searchable fields and mark analysis as done.
 
         Runs a single UPDATE rather than a prior existence-check SELECT.
@@ -427,7 +383,7 @@ class MemeRepository:
             payload: Dict with description, why_funny, references, use_cases, tags.
 
         Returns:
-            Updated meme metadata dict, or None if the meme doesn't exist.
+            Updated meme metadata, or None if the meme doesn't exist.
         """
         cursor = self.db.execute(
             """
@@ -494,7 +450,7 @@ class MemeRepository:
                 tokens.append(f"{token}*")
         return " OR ".join(tokens)
 
-    def search_fts(self, query: str, limit: int = 20) -> list[dict]:
+    def search_fts(self, query: str, limit: int = 20) -> list[MemeMetadata]:
         """Search memes using FTS5 full-text search, ranked by BM25.
 
         Args:
@@ -502,7 +458,7 @@ class MemeRepository:
             limit: Maximum number of results.
 
         Returns:
-            List of meme API payloads with rank scores.
+            List of MemeMetadata ordered by relevance, each carrying its rank.
         """
         fts_query = self._build_fts_query(query)
         if not fts_query:
@@ -523,13 +479,13 @@ class MemeRepository:
                    m.tags,
                    m.analysis_status,
                    m.analysis_error,
-                   bm25(memes_fts) AS score
+                   bm25(memes_fts) AS rank
             FROM memes_fts
             JOIN memes m ON m.id = memes_fts.rowid
             WHERE memes_fts MATCH ?
-            ORDER BY score
+            ORDER BY rank
             LIMIT ?
             """,
             (fts_query, limit),
         ).fetchall()
-        return [self._api_payload(dict(row), include_rank=True) for row in rows]
+        return [self._row_to_metadata(row) for row in rows]

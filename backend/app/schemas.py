@@ -1,6 +1,8 @@
 from typing import Any
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator
+
+from .models import parse_tags
 
 
 class ErrorBody(BaseModel):
@@ -10,7 +12,13 @@ class ErrorBody(BaseModel):
 
 
 class MemeOut(BaseModel):
-    """Response model for a single meme's metadata."""
+    """Response model for a single meme's metadata.
+
+    Validates directly from a MemeMetadata dataclass; the tags validator parses
+    the stored JSON string into a list so the data layer never shapes responses.
+    """
+
+    model_config = ConfigDict(from_attributes=True)
 
     id: int
     filename: str
@@ -24,6 +32,12 @@ class MemeOut(BaseModel):
     tags: list[str] = Field(default_factory=list)
     analysis_status: str
     analysis_error: str | None
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def normalize_tags(cls, value: Any) -> list:
+        """Parse a stored JSON tags string (or list) into a list."""
+        return parse_tags(value)
 
 
 class MemeIndexFieldsIn(BaseModel):

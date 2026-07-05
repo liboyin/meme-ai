@@ -17,6 +17,7 @@ from .config import settings
 from .database import SessionLocal
 from .init_db import init_db
 from .llm import LLMUnavailableError, LLM_UNAVAILABLE_MESSAGE, close_client, llm_rank
+from .models import parse_tags
 from .repository import DuplicateMemeError, MemeRepository, SortBy, SortOrder
 from .schemas import (
     DeleteOut,
@@ -328,7 +329,7 @@ def get_meme(meme_id: int, db: Connection = Depends(get_db)) -> MemeOut:
     meme = repo.get_metadata(meme_id)
     if not meme:
         raise HTTPException(status_code=404, detail="Not found")
-    return MemeOut(**meme)
+    return MemeOut.model_validate(meme)
 
 
 @app.put("/api/memes/{meme_id}", response_model=MemeOut)
@@ -338,7 +339,7 @@ def update_meme(meme_id: int, body: MemeIndexFieldsIn, db: Connection = Depends(
     meme = repo.update_search_fields(meme_id, body.model_dump())
     if not meme:
         raise HTTPException(status_code=404, detail="Not found")
-    return MemeOut(**meme)
+    return MemeOut.model_validate(meme)
 
 
 @app.delete("/api/memes/{meme_id}", response_model=DeleteOut)
@@ -364,15 +365,30 @@ async def ai_search(body: LlmSearchRequest, db: Connection = Depends(get_db)) ->
     short = repo.search_fts(body.query, limit=200)
     if not short:
         return SearchOut(items=[])
-    ranked = await llm_rank(body.query, short)
-    by_id = {m["id"]: m for m in short}
-    out = []
+    candidates = [
+        {
+            "id": m.id,
+            "filename": m.filename,
+            "description": m.description,
+            "why_funny": m.why_funny,
+            "references": m.references,
+            "use_cases": m.use_cases,
+            "tags": parse_tags(m.tags),
+        }
+        for m in short
+    ]
+    ranked = await llm_rank(body.query, candidates)
+    by_id = {m.id: m for m in short}
+    out: list[MemeSearchOut] = []
     for item in ranked:
-        if item["id"] in by_id:
-            m = by_id[item["id"]]
-            m.update(item)
-            out.append(m)
-    return SearchOut(items=[MemeSearchOut.model_validate(i) for i in out[: body.top_n]])
+        meme = by_id.get(item["id"])
+        if meme is None:
+            continue
+        result = MemeSearchOut.model_validate(meme)
+        result.score = item["score"]
+        result.reason = item["reason"]
+        out.append(result)
+    return SearchOut(items=out[: body.top_n])
 
 
 @app.exception_handler(LLMUnavailableError)
