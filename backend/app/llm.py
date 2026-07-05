@@ -4,7 +4,7 @@ import json
 import logging
 from typing import Any
 
-from openai import AsyncOpenAI, BadRequestError, DefaultAsyncHttpxClient
+from openai import AsyncOpenAI, BadRequestError
 from openai.types.chat import (
     ChatCompletionContentPartImageParam,
     ChatCompletionContentPartTextParam,
@@ -80,13 +80,10 @@ def _get_client() -> AsyncOpenAI:
     settings = get_settings()
     if not settings.openai_api_key:
         raise LLMUnavailableError
-    # Pass http_client explicitly to avoid the `proxies` kwarg that openai 1.52.x
-    # forwards to httpx — httpx 0.28+ removed that parameter entirely.
     if _openai_client is None:
         _openai_client = AsyncOpenAI(
             api_key=settings.openai_api_key,
             base_url=settings.openai_base_url,
-            http_client=DefaultAsyncHttpxClient(),
         )
     return _openai_client
 

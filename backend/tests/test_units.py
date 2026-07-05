@@ -981,7 +981,6 @@ async def test_get_client_caches_singleton_and_close_client_resets_it(monkeypatc
         constructor_calls.append(instance)
         return instance
 
-    monkeypatch.setattr(llm, "DefaultAsyncHttpxClient", lambda: None)
     monkeypatch.setattr(llm, "AsyncOpenAI", fake_constructor)
 
     c1 = llm._get_client()

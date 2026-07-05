@@ -3,13 +3,14 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: scripts/update_dependencies.sh [--commit]
+Usage: ./update_dependencies.sh [--commit]
 
-Refresh the Python lockfile, reinstall dev dependencies, and run the
-project checks that should pass before promoting the update.
+Upgrade the Python lockfile and frontend packages to their latest compatible
+versions, reinstall dependencies, and run the project checks that should pass
+before promoting the update.
 
 Options:
-  --commit    Create a git commit for the updated uv.lock if checks pass
+  --commit    Create a git commit for the updated lockfiles if checks pass
   -h, --help  Show this help message
 EOF
 }
@@ -50,20 +51,24 @@ if [[ -n "$(git status --porcelain)" ]]; then
   exit 1
 fi
 
-echo "Refreshing uv.lock..."
+echo "Upgrading uv.lock to the latest compatible versions..."
 uv lock --upgrade
 
 echo "Syncing backend development dependencies from uv.lock..."
 uv sync --locked --group dev
 
-echo "Installing frontend dependencies from package-lock.json..."
-npm ci --prefix frontend
+echo "Upgrading frontend dependencies with npm-check-updates..."
+npx --yes npm-check-updates --cwd frontend -u
+npm install --prefix frontend
 
 echo "Running backend lint..."
 uv run --group dev ruff check backend
 
+echo "Running backend type checks..."
+uv run --group dev mypy
+
 echo "Running backend tests..."
-uv run --group dev pytest backend/tests
+uv run --group dev pytest
 
 echo "Running frontend lint..."
 npm --prefix frontend run lint
@@ -80,7 +85,7 @@ if (( commit_changes )); then
     exit 0
   fi
 
-  git add uv.lock
+  git add uv.lock pyproject.toml frontend/package.json frontend/package-lock.json
   git commit -m "chore: updated dependencies on ($(date -u +%Y-%m-%d))"
   echo "Created git commit for updated dependencies."
 else
