@@ -1,5 +1,14 @@
 # Meme Organiser — Full-Stack Build Prompt
 
+> **Historical document.** This is the original one-shot build prompt, kept for
+> provenance. It is **not** the source of truth for the current system — see
+> `README.md` for how the app actually works. Some intentions here were changed
+> during the build: the SQLAlchemy/query-builder Repository split for PostgreSQL
+> portability was dropped in favour of SQLite-native FTS5 (see the README design
+> decisions), and the "recently-done" in-memory window described under
+> Assumptions was never implemented (the frontend infers completion when a meme
+> leaves the pending/error set).
+
 You are given an empty repo. You need to one-shot build a full stack web app using specs below. Do not ask questions because I will not attend the build. Make reasonable assumptions if you need. Only stop when the app is fully built and tested according to spec.
 
 ## Overview

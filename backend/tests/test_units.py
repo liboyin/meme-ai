@@ -54,7 +54,7 @@ def install_image_open(monkeypatch, main_module, *entries):
     monkeypatch.setattr(main_module.Image, "open", fake_open)
 
 
-def test_validate_image_bytes_and_recent_status_snapshot(monkeypatch, load_test_modules, image_bytes):
+def test_validate_image_bytes_rejects_bad_size_format_and_animation(monkeypatch, load_test_modules, image_bytes):
     """Covers size, format, animation, and MIME-mismatch rejection paths in validate_image_bytes."""
     modules = load_test_modules()
     main = modules.main
