@@ -271,6 +271,25 @@ describe('useSearch', () => {
     expect(global.fetch).toHaveBeenCalledTimes(1)
   })
 
+  it('stops loading when the query is cleared during a fuzzy search', async () => {
+    vi.useFakeTimers()
+    global.fetch.mockImplementationOnce(() => new Promise(() => {}))
+
+    const { result } = renderHook(() => useSearch())
+    act(() => {
+      result.current.setSearchQuery('cat')
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+    expect(result.current.searchLoading).toBe(true)
+
+    act(() => {
+      result.current.setSearchQuery('  ')
+    })
+    expect(result.current.searchLoading).toBe(false)
+  })
+
   it('uses fallback message when fuzzy search response has no detail', async () => {
     vi.useFakeTimers()
     global.fetch.mockResolvedValueOnce(makeResponse({}, false))

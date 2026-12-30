@@ -379,6 +379,53 @@ describe('MemeDetailModal', () => {
     expect(screen.getByText('seed text')).toBeTruthy()
   })
 
+  it('starts a draft from the latest details and keeps it when the details change again', () => {
+    const show = (detail) =>
+      createElement(MemeDetailModal, {
+        detailId: 1,
+        detail,
+        detailLoading: false,
+        detailSaving: false,
+        detailError: '',
+        onClose: vi.fn(),
+        onSave: vi.fn(),
+        onDelete: vi.fn()
+      })
+    const { rerender } = render(show(null))
+    rerender(show({ description: 'arrived later', tags: ['cat'] }))
+
+    fireEvent.click(screen.getByText('Edit fields'))
+    const description = screen.getByLabelText('Description')
+    expect(description.value).toBe('arrived later')
+    expect(screen.getByLabelText('Comma-separated tags').value).toBe('cat')
+
+    fireEvent.change(description, { target: { value: 'my draft' } })
+    rerender(show({ description: 'late analysis', tags: [] }))
+    expect(screen.getByLabelText('Description').value).toBe('my draft')
+  })
+
+  it('asks for a new delete confirmation when detail id changes', () => {
+    const onDelete = vi.fn()
+    const show = (detailId) =>
+      createElement(MemeDetailModal, {
+        detailId,
+        detail: { filename: `${detailId}.png`, tags: [] },
+        detailLoading: false,
+        detailSaving: false,
+        detailError: '',
+        onClose: vi.fn(),
+        onSave: vi.fn(),
+        onDelete
+      })
+    const { rerender } = render(show(1))
+    fireEvent.click(screen.getByText('Delete meme'))
+    expect(screen.getByText('Delete permanently')).toBeTruthy()
+
+    rerender(show(2))
+    expect(screen.queryByText('Delete permanently')).toBeNull()
+    expect(onDelete).not.toHaveBeenCalled()
+  })
+
   it('resets edit mode and shows the next meme when detail id changes', () => {
     const { rerender } = render(
       createElement(MemeDetailModal, {

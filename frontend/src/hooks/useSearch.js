@@ -31,19 +31,15 @@ export default function useSearch() {
     setSearchResults([])
     setSearchError('')
     setLlmLoading(false)
+    // A cancelled fuzzy search leaves the loading state to the next one, but an empty query starts none.
+    if (!normalizedQuery.trim()) {
+      setSearchLoading(false)
+    }
   }
 
   useEffect(() => {
-    if (!hasSearchQuery) {
-      setSearchResults([])
-      setSearchMode('gallery')
-      setSearchLoading(false)
-      setSearchError('')
-      return
-    }
-
-    if (searchMode === 'llm') {
-      return
+    if (!hasSearchQuery || searchMode === 'llm') {
+      return undefined
     }
 
     let cancelled = false

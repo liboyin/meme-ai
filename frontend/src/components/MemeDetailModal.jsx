@@ -17,7 +17,25 @@ function parseTags(value) {
     .filter(Boolean)
 }
 
-export default function MemeDetailModal({
+/**
+ * Render the detail dialog of the selected meme, or nothing without a selection.
+ *
+ * The key gives each meme a new dialog, so no draft or delete confirmation carries over to another meme.
+ *
+ * @param {object} props - The props of MemeDetailDialog, whose detailId may be null.
+ * @returns {JSX.Element|null} The dialog, or null.
+ */
+export default function MemeDetailModal(props) {
+  return props.detailId === null ? null : <MemeDetailDialog key={props.detailId} {...props} />
+}
+
+/**
+ * Show one meme and let the user edit its metadata or delete it.
+ *
+ * @param {object} props - The meme, its loading state, and the event handlers.
+ * @returns {JSX.Element} The dialog.
+ */
+function MemeDetailDialog({
   detailId,
   detail,
   detailLoading,
@@ -29,23 +47,9 @@ export default function MemeDetailModal({
 }) {
   const [isEditing, setIsEditing] = useState(false)
   const [confirmingDelete, setConfirmingDelete] = useState(false)
-  const [form, setForm] = useState(buildFormState(detail))
+  const [form, setForm] = useState(() => buildFormState(detail))
 
   useEffect(() => {
-    setIsEditing(false)
-    setConfirmingDelete(false)
-  }, [detailId])
-
-  useEffect(() => {
-    if (!isEditing) {
-      setForm(buildFormState(detail))
-    }
-  }, [detail, isEditing])
-
-  useEffect(() => {
-    if (detailId === null) {
-      return undefined
-    }
     function handleKeyDown(event) {
       if (event.key === 'Escape') {
         onClose()
@@ -53,10 +57,12 @@ export default function MemeDetailModal({
     }
     document.addEventListener('keydown', handleKeyDown)
     return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [detailId, onClose])
+  }, [onClose])
 
-  if (detailId === null) {
-    return null
+  // The draft starts from the current details, and later updates of the details leave it alone.
+  function startEditing() {
+    setForm(buildFormState(detail))
+    setIsEditing(true)
   }
 
   async function handleSubmit(event) {
@@ -119,7 +125,7 @@ export default function MemeDetailModal({
                     <button
                       className="secondaryButton"
                       type="button"
-                      onClick={() => setIsEditing(true)}
+                      onClick={startEditing}
                     >
                       Edit fields
                     </button>
@@ -220,10 +226,7 @@ export default function MemeDetailModal({
                   <button
                     className="secondaryButton"
                     type="button"
-                    onClick={() => {
-                      setForm(buildFormState(detail))
-                      setIsEditing(false)
-                    }}
+                    onClick={() => setIsEditing(false)}
                     disabled={detailSaving}
                   >
                     Cancel changes
