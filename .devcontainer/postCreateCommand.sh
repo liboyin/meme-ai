@@ -5,8 +5,10 @@ script_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 repo_root="$(cd "${script_dir}/.." && pwd)"
 
 cd "${repo_root}"
+install -d -m 700 "${GH_CONFIG_DIR}" "${CLAUDE_CONFIG_DIR}" "${CODEX_HOME}"
+
 uv sync --locked --group dev
 npm ci --prefix frontend
 
-# devcontainer-features/claude-code installs as root, so ~/.claude and ~/.claude/plugins are owned by root
-sudo chown vscode:vscode ~/.claude ~/.claude/plugins
+# This runs last, so that a failed download hides no other step.
+scripts/install-agent-clis.sh

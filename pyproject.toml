@@ -1,5 +1,5 @@
 [project]
-name = "meme-organiser"
+name = "backend"
 version = "0.1.0"
 license = "AGPL-3.0-or-later"
 description = "Local-first meme library built with FastAPI, React, Vite, and SQLite"
@@ -29,6 +29,9 @@ dev = [
   "ruff==0.15.8",
 ]
 
+[tool.ruff]
+extend-exclude = [".agents"]
+
 [tool.ruff.lint]
 # Layer isort, bugbear, pyupgrade, simplify, and comprehension rules on top of
 # ruff's default pycodestyle-error + pyflakes selection.
@@ -39,7 +42,7 @@ extend-select = ["I", "B", "UP", "SIM", "C4"]
 extend-immutable-calls = ["fastapi.Depends", "fastapi.File", "fastapi.Query"]
 
 [tool.mypy]
-files = ["backend/app", "backend/tests"]
+files = ["backend"]
 check_untyped_defs = true
 disallow_untyped_defs = true
 ignore_missing_imports = true
@@ -55,7 +58,8 @@ disallow_untyped_defs = false
 
 [tool.pytest.ini_options]
 testpaths = ["backend"]
-addopts = "--cov=backend/app --cov-report=term-missing --cov-fail-under=80"
+# .agents/tools/check_coverage.py selects the package and enforces the thresholds.
+addopts = "--cov-report=term-missing"
 
 [tool.coverage.run]
 branch = true

@@ -2,10 +2,7 @@
 
 ## 1. Scope & Philosophy
 
-This plan targets an LLM agent driving a real browser against the running dev stack
-(`http://localhost:5173`, backed by `http://localhost:8000/api`). It covers every
-user-reachable feature surfaced through the SPA in `frontend/src/`, plus the
-async and error behaviours called out in the README and in `backend/app/`.
+This plan targets an LLM agent driving a real browser against the running dev stack (`http://localhost:5173`, backed by `http://localhost:8000/api`). It covers every user-reachable feature surfaced through the SPA in `frontend/src/`, plus the async and error behaviours called out in `DESIGN.md` and in `backend/app/`.
 
 Every scenario below is written as a *self-contained* script: preconditions,
 steps, and explicit pass/fail assertions. The agent must not skip the assertions
@@ -351,7 +348,7 @@ At the end of a run the agent produces a single `UAT_REPORT.md` with:
 2. A table of scenario ID → PASS / FAIL / SKIPPED / ERROR (setup).
 3. For each failure: expected vs. actual, relevant network-log excerpt, and a
    screenshot path.
-4. Aggregate counts and any new issues that should be added to `ISSUES.md`.
+4. Aggregate counts and any new issues that should be recorded as tasks in `tasks/open/`.
 
 Do **not** alter application code during a UAT run — findings go into the
 report, not into fixes.

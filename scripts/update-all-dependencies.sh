@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 set -euo pipefail
+CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 usage() {
   cat <<'EOF'
-Usage: ./update_dependencies.sh [--commit]
+Usage: scripts/update-all-dependencies.sh [--commit]
 
 Upgrade the Python lockfile and frontend packages to their latest compatible
-versions, reinstall dependencies, and run the project checks that should pass
-before promoting the update.
+versions, reinstall dependencies, and run the gates.
 
 Options:
   --commit    Create a git commit for the updated lockfiles if checks pass
@@ -61,23 +61,8 @@ echo "Upgrading frontend dependencies with npm-check-updates..."
 npx --yes npm-check-updates --cwd frontend -u
 npm install --prefix frontend
 
-echo "Running backend lint..."
-uv run --group dev ruff check backend
-
-echo "Running backend type checks..."
-uv run --group dev mypy
-
-echo "Running backend tests..."
-uv run --group dev pytest
-
-echo "Running frontend lint..."
-npm --prefix frontend run lint
-
-echo "Running frontend tests with coverage..."
-npm --prefix frontend run test:coverage
-
-echo "Running frontend build..."
-npm --prefix frontend run build
+echo "Running the gates..."
+scripts/run-gates.sh
 
 if (( commit_changes )); then
   if [[ -z "$(git status --porcelain)" ]]; then

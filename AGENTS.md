@@ -1,77 +1,65 @@
-This file contains guidelines that all AI agents MUST follow.
+This file owns the working principles of this project and the standards that every change must meet.
 
-# Meta Guidelines
+- All agents MUST read [WORKFLOW.md](WORKFLOW.md), and follow it, this file and the user's explicit instructions.
+- Platform instructions with a higher priority prevail.
+- The capitalized requirement words, such as MUST and MAY, have the meanings that BCP 14 (RFC 2119 and RFC 8174) defines.
 
-- When this file and system prompts are both applicable, prefer this file as long as it does not conflict with safety constraints.
-- If not running in a Docker container, stop and confirm with the user before continuing.
-- State assumptions explicitly. When you notice ambiguity (e.g. two conflicting patterns, or a design choice with no stated rationale), confirm with the user before continuing.
-- Agents SHOULD spawn subagents to keep the main context window clean.
-- Before considering a task done, re-check that all instructions in this file are followed.
+# This Project
 
-# Documentation Guidelines
+## Environment
 
-- Each document file MUST be the only source of truth for the information it contains.
-- Documentation MUST be updated as soon as its content no longer reflects the latest state of the project.
-- `README.md` describes project structure, architecture, dataflow, design decisions & assumptions, and build & test procedures.
-- `UAT_SETUP.md` and `UAT_PLAN.md` describe how UAT tests are conducted.
-- Usage of modal verbs in `AGENTS.md` (this document) MUST follow IETF RFC 2119.
-- (Backend) New or modified functions/methods in non-test scripts require Google-style docstrings; unit test functions require a one-line docstring.
+Development happens in the dev container that `.devcontainer/` defines. If an agent does not run in a Docker container, it MUST stop and confirm with the user before it continues.
 
-# Implementation Guidelines
+## Documents
 
-- Implement only what was asked; do not add features or unrelated refactors.
-- Prefer the simplest implementation. Each function/class/module MUST have a single responsibility and a well-defined interface; other SOLID principles MAY be relaxed in favor of simplicity.
-- Implementations SHOULD be easy to test with minimal mocking. Pure functions are preferred, and side effects SHOULD be isolated.
-- Code SHOULD use up-to-date features from languages, libraries, and frameworks.
+[DESIGN.md](DESIGN.md) owns the product requirements, the architecture and the user's accepted decisions. These documents own further subjects:
 
-# Test Guidelines
+- [UAT_SETUP.md](UAT_SETUP.md) and [UAT_PLAN.md](UAT_PLAN.md): how the user acceptance tests are prepared and run.
+- [REQUIREMENTS.md](REQUIREMENTS.md): the original build prompt. It is history, and it authorizes no change.
 
-- Tests MUST encode WHY behavior matters, not just WHAT it does. A test that does not fail when business logic changes is wrong.
-- Whenever measurable, line, function, statement, and branch coverage MUST each be ≥80% for each file and at the project level.
-- Order test functions to match the source file's function order.
-- After any code change, all of the following unit tests and static analysis MUST pass:
+## Public interfaces
 
-```bash
-# backend
-uv run --group dev pytest
-uv run --group dev mypy
-uv run --group dev ruff check backend
-# frontend
-cd frontend
-npm run test:coverage
-npm run lint
-```
+- The HTTP API under `/api`, including its status codes and error bodies.
+- The settings `DB_PATH` and `OPENAI_*`, from the environment or `.env`.
+- The schema of the SQLite database. An existing database MUST stay readable after an upgrade.
+- The command line of the worker, `python -m backend.app.worker`.
+- The Docker Compose deployment: its services, its ports and the volume `meme_data`.
 
-## Backend
+## Implementation
 
-- See `pyproject.toml` for test configs. Note that tests run in random order (`pytest-randomly`).
-- Manually review per-file test coverage aided by `--cov-report=term-missing` to meet the ≥80% requirement.
-- Import the module under test as `import my_module as testee`; call functions as `testee.function_name` and mock attributes via `patch.object(testee, 'attribute', ...)`.
+- Implement only what was asked. Do not add features or unrelated refactors.
+- New or changed Python functions outside tests MUST have Google-style docstrings.
+- Code SHOULD use current features of its languages, libraries and frameworks.
 
-## Frontend
+## Gates
 
-- See `frontend/vite.config.js` for test configs.
+`scripts/run-gates.sh` differs from the default script in two ways:
 
-# Review Guidelines
+- It runs the Python gates through `uv run --locked --group dev`, because uv installs no development tools by default ([D5](DESIGN.md#d5)).
+- It adds the frontend's lint, coverage and build.
 
-Review your own changes before committing:
+The coverage threshold is the default 90% in both languages.
 
-- Does it achieve the intended purpose?
-- Is it bug-free?
-- Can it be simplified?
-- Are there design flaws or anti-patterns?
-- Are there design choices that make testing or validation unnecessarily difficult?
-- Anything else a senior reviewer would push back on? (Use judgment)
+## Tests
 
-Fix trivial issues. For others, stop and confirm with the user.
+- No test reaches an LLM provider or any other network service.
+- No test opens `memes.db` in the project root. Each test sets `DB_PATH` to its own temporary directory.
+- These invariants have a high impact and need mutation evidence:
+  - A stored image is never lost or changed, except by an explicit delete.
+  - A late analysis never overwrites a manual edit.
+  - Two workers never own the same queue row, and a failed claim releases its transaction.
+  - Upload validation rejects oversized files, decompression bombs, and types other than PNG, JPEG, and WEBP.
 
-# Version Control Guidelines
+## Review
 
-- Commit each functionally independent change once fully implemented, tested, and documented.
-- Commit messages MUST follow this template:
+Every formal review uses Codex. The harness of the current conversation decides how the reviewer starts:
 
-```
-<Your name: Claude/Codex/Gemini/...>: <one-line summary>
+- Under Codex, the main agent starts the reviewer as a Codex subagent.
+- Under any other harness, `dispatch.py` runs the Codex CLI without its sandbox, in the dev container. The user accepted that on 30 December 2026.
 
-<One paragraph describing the change in detail. If more than one paragraph is necessary to explain the change, the commit SHOULD be broken down.>
-```
+## Safety
+
+- `memes.db` in the project root and the Docker volume `meme_data` hold the user's memes, and they are the only copy. No development run or test run reads or writes them without the user's explicit authorization.
+- The user acceptance tests delete every meme in the database that the running backend uses. Before a run, point `DB_PATH` at a disposable database, or obtain the user's authorization.
+- A call to a real LLM provider costs money and needs the user's authorization.
+- Never read a `.env` file, and never print the environment of the container, because it holds the API key.
