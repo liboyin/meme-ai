@@ -110,6 +110,8 @@ def load_test_modules(monkeypatch, tmp_path):
             worker,
         )
 
+        # pydantic opens .env even if the environment sets every value, and that file holds the real API key.
+        monkeypatch.setitem(config.Settings.model_config, "env_file", None)
         # Settings are read through config.get_settings(); clearing its cache makes
         # every module pick up this test's environment without reloading them.
         config.get_settings.cache_clear()

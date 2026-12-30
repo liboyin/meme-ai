@@ -11,7 +11,7 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v4
         with:
-          # check_docs.py compares changed lines with the pull request's base.
+          # check_docs.py compares changed lines with a base commit.
           fetch-depth: 0
 
       - name: Set up uv
@@ -30,4 +30,5 @@ jobs:
       - name: Run the gates
         run: scripts/run-gates.sh
         env:
-          CHECK_DOCS_BASE: ${{ github.event.pull_request.base.sha }}
+          # The base of the pull request, the previous tip of main, or main for a push to another branch.
+          CHECK_DOCS_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || 'origin/main' }}

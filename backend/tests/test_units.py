@@ -55,6 +55,16 @@ def install_image_open(monkeypatch, main_module, *entries):
     monkeypatch.setattr(main_module.Image, "open", fake_open)
 
 
+def test_settings_ignore_the_dotenv_file_under_test(monkeypatch, tmp_path, load_test_modules):
+    """No test may read the developer's .env, because it holds a real API key."""
+    config = load_test_modules().config
+    (tmp_path / ".env").write_text("OPENAI_MODEL=from-dotenv\n")
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("OPENAI_MODEL")
+
+    assert config.Settings().openai_model == config.Settings.model_fields["openai_model"].default
+
+
 def test_validate_image_bytes_rejects_bad_size_format_and_animation(monkeypatch, load_test_modules, image_bytes):
     """Covers size, format, animation, and MIME-mismatch rejection paths in validate_image_bytes."""
     modules = load_test_modules()
