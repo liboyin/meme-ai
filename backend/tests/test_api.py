@@ -210,6 +210,34 @@ def test_upload_rejects_more_than_100_files(load_test_modules):
         assert client.get("/api/memes").json()["total"] == 0
 
 
+def test_upload_counts_and_reports_empty_parts(load_test_modules, image_bytes):
+    """FastAPI hides a part without a name and content, which must not let a batch pass the limit or lose a result."""
+    main = load_test_modules(api_key="").main
+
+    def multipart(parts):
+        return b"".join(
+            b'--b\r\nContent-Disposition: form-data; name="files"; filename="%b"\r\n\r\n%b\r\n' % part
+            for part in parts
+        ) + b"--b--\r\n"
+
+    with TestClient(main.app) as client:
+
+        def upload(parts):
+            headers = {"Content-Type": "multipart/form-data; boundary=b"}
+            return client.post("/api/memes/upload", content=multipart(parts), headers=headers)
+
+        valid, empty = (b"valid.png", image_bytes()), (b"", b"")
+        assert upload([valid] * 100 + [empty]).status_code == 413
+        assert client.get("/api/memes").json()["total"] == 0
+
+        mixed = upload([valid, empty])
+        assert mixed.status_code == 200
+        assert [(item["filename"], item["status"]) for item in mixed.json()["items"]] == [
+            ("valid.png", "created"),
+            ("upload", "error"),
+        ]
+
+
 def test_upload_persists_phash(load_test_modules, image_bytes):
     """The perceptual hash computed at upload time is stored correctly in the database."""
     modules = load_test_modules(api_key="")

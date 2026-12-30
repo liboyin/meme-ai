@@ -171,9 +171,12 @@ def test_validate_image_bytes_rejects_real_files_through_pillow(load_test_module
     def png_chunk(kind, body):
         return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
-    # Only the header claims 400 megapixels, so the file is tiny and nothing is ever decoded.
-    header = struct.pack(">IIBBBBB", 20_000, 20_000, 8, 2, 0, 0, 0)
-    bomb = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + png_chunk(b"IDAT", zlib.compress(b"\0"))
+    # A complete black image of 400 megapixels with 1 bit per pixel. Only the pixel limit can reject it.
+    side = 20_000
+    header = struct.pack(">IIBBBBB", side, side, 1, 0, 0, 0, 0)
+    pixels = zlib.compress(bytes((1 + side // 8) * side))
+    bomb = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + png_chunk(b"IDAT", pixels) + png_chunk(b"IEND", b"")
+    assert len(bomb) < main.MAX_FILE_BYTES
 
     for name, data in {"gif": gif.getvalue(), "animated": animated_webp.getvalue(), "bomb": bomb}.items():
         with pytest.raises(HTTPException) as rejected:

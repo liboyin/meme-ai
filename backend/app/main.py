@@ -222,15 +222,22 @@ app.add_middleware(
 
 
 @app.post("/api/memes/upload", response_model=UploadOut)
-async def upload_memes(files: list[UploadFile] = File(...), db: Connection = Depends(get_db)) -> UploadOut:
-    """Upload up to 100 meme images, validate them, and enqueue LLM analysis."""
-    if len(files) > 100:
+async def upload_memes(
+    request: Request, files: list[UploadFile] = File(...), db: Connection = Depends(get_db)
+) -> UploadOut:
+    """Upload up to 100 meme images, validate them, and enqueue LLM analysis.
+
+    Every submitted part counts toward the limit and gets a result, also one without a name and content.
+    """
+    # FastAPI leaves such empty parts out of `files`, but the parsed form still holds them.
+    parts = [part for part in (await request.form()).getlist("files") if not isinstance(part, str)]
+    if len(parts) > 100:
         raise HTTPException(status_code=413, detail="Maximum 100 files per request")
 
     repo = MemeRepository(db)
     items = []
-    single_file_request = len(files) == 1
-    for file in files:
+    single_file_request = len(parts) == 1
+    for file in parts:
         display_name = file.filename or "upload"
         try:
             # Reject oversized uploads from the multipart-declared size before
