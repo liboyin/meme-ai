@@ -107,7 +107,7 @@ uv run --group dev mypy backend
 npm --prefix frontend run test
 ```
 
-`scripts/update-all-dependencies.sh` moves the Python and npm packages to newer versions and runs the gates. [tests/README.md](tests/README.md) describes how to write tests.
+`scripts/update-all-dependencies.sh` moves the Python and npm packages to the latest versions that `pyproject.toml` and `frontend/package.json` allow, and runs the gates. [tests/README.md](tests/README.md) describes how to write tests.
 
 ## Dev Container
 

@@ -19,14 +19,14 @@ dependencies = [
 
 [dependency-groups]
 dev = [
-  "anyio==4.17.0",
-  "ipython==9.19.1",
-  "mypy==2.5.0",
-  "pytest==9.2.0",
-  "pytest-cov==7.1.0",
-  "pytest-mock==3.17.0",
-  "pytest-randomly==5.1.0",
-  "ruff==0.17.8",
+  "anyio>=4.17,<5",
+  "ipython>=9.19,<10",
+  "mypy>=2.5,<3",
+  "pytest>=9.2,<10",
+  "pytest-cov>=7.1,<8",
+  "pytest-mock>=3.17,<4",
+  "pytest-randomly>=5.1,<6",
+  "ruff>=0.17,<1",
 ]
 
 [tool.ruff]

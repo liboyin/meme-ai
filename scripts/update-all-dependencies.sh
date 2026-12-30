@@ -6,8 +6,13 @@ usage() {
   cat <<'EOF'
 Usage: scripts/update-all-dependencies.sh [--commit]
 
-Upgrade the Python lockfile and frontend packages to their latest compatible
-versions, reinstall dependencies, and run the gates.
+Upgrade uv.lock and frontend/package-lock.json to the latest versions that
+pyproject.toml and frontend/package.json allow, reinstall dependencies, and run
+the gates. If a step fails, the changes stay in the working tree.
+
+A new major version needs an edit of those two files. These commands list them:
+  uv tree --group dev --outdated --depth 1
+  npm outdated --prefix frontend
 
 Options:
   --commit    Create a git commit for the updated lockfiles if checks pass
@@ -57,22 +62,22 @@ uv lock --upgrade
 echo "Syncing backend development dependencies from uv.lock..."
 uv sync --locked --group dev
 
-echo "Upgrading frontend dependencies with npm-check-updates..."
-npx --yes npm-check-updates --cwd frontend -u
-npm install --prefix frontend
+echo "Upgrading frontend/package-lock.json to the latest compatible versions..."
+npm update --prefix frontend
 
 echo "Running the gates..."
 scripts/run-gates.sh
 
-if (( commit_changes )); then
-  if [[ -z "$(git status --porcelain)" ]]; then
-    echo "No dependency changes were produced."
-    exit 0
-  fi
+if [[ -z "$(git status --porcelain)" ]]; then
+  echo "The gates passed. No dependency changes were produced."
+  exit 0
+fi
 
-  git add uv.lock pyproject.toml frontend/package.json frontend/package-lock.json
+if (( commit_changes )); then
+  git add uv.lock frontend/package-lock.json
   git commit -m "chore: updated dependencies on ($(date -u +%Y-%m-%d))"
   echo "Created git commit for updated dependencies."
 else
-  echo "Checks completed with no changes."
+  echo "The gates passed. Review and commit these changes:"
+  git status --short
 fi
