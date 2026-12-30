@@ -265,7 +265,7 @@ async def upload_memes(files: list[UploadFile] = File(...), db: Connection = Dep
             items.append({"filename": display_name, "status": "error", "error": str(exc)})
         except HTTPException as exc:
             if single_file_request:
-                raise exc
+                raise
             items.append({"filename": display_name, "status": "error", "error": exc.detail})
     return UploadOut(items=[UploadItemResult.model_validate(i) for i in items])
 

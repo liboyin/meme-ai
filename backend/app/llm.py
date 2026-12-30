@@ -64,8 +64,6 @@ RANKING_SCHEMA: dict[str, object] = {
 class LLMUnavailableError(RuntimeError):
     """Raised when the OpenAI API key is not configured."""
 
-    pass
-
 
 _openai_client: AsyncOpenAI | None = None
 
@@ -112,7 +110,8 @@ def _normalise_analysis_payload(data: Any) -> dict[str, Any]:
         ValueError: If data is not a dict.
     """
     if not isinstance(data, dict):
-        raise ValueError("LLM analysis response was not a JSON object.")
+        # The LLM sent bad data. No caller passed an argument of the wrong type.
+        raise ValueError("LLM analysis response was not a JSON object.")  # noqa: TRY004
 
     tags = data.get("tags", [])
     if not isinstance(tags, list):
@@ -335,7 +334,8 @@ async def _rank_chunk(query: str, chunk: list[dict]) -> list[dict]:
                 except (TypeError, ValueError):
                     logger.warning("Skipping malformed LLM ranking item: %r", item)
             return chunk_results
-        except Exception as exc:
+        # Any failure costs only this chunk, so the search still returns the other chunks.
+        except Exception as exc:  # noqa: BLE001
             logger.warning("LLM rank batch failed: %s", exc)
             return []
 

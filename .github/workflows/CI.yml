@@ -17,7 +17,7 @@ jobs:
       - name: Set up uv
         uses: astral-sh/setup-uv@v10.4.2
         with:
-          python-version: "3.13"
+          python-version: "3.15"
           cache-dependency-glob: uv.lock
 
       - name: Set up Node.js

@@ -59,7 +59,8 @@ class MemeIndexFieldsIn(BaseModel):
         if value is None:
             return []
         if not isinstance(value, list):
-            raise ValueError("tags must be a list of strings")
+            # pydantic reports a ValueError as a 422 response, but a TypeError would become a 500 response.
+            raise ValueError("tags must be a list of strings")  # noqa: TRY004
 
         normalized: list[str] = []
         seen: set[str] = set()
