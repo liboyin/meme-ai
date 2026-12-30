@@ -111,6 +111,44 @@ describe('useMemesCollection', () => {
     })
   })
 
+  it('uses the fallback message when the collection request throws without a message', async () => {
+    global.fetch.mockRejectedValueOnce({})
+
+    const { result } = renderHook(() => useMemesCollection())
+
+    await waitFor(() => {
+      expect(result.current.collectionError).toBe('Could not load memes.')
+    })
+  })
+
+  it('hides the failure of a request that a newer request replaced', async () => {
+    let rejectFirst
+    global.fetch
+      .mockImplementationOnce(
+        () =>
+          new Promise((_resolve, reject) => {
+            rejectFirst = reject
+          })
+      )
+      .mockResolvedValueOnce(makeResponse({ items: [{ id: 2 }], total: 1 }))
+
+    const { result } = renderHook(() => useMemesCollection())
+
+    act(() => {
+      result.current.setSortOption('filename_asc')
+    })
+    await waitFor(() => {
+      expect(result.current.memes).toEqual([{ id: 2 }])
+    })
+
+    await act(async () => {
+      rejectFirst(new Error('stale failure'))
+    })
+
+    expect(result.current.collectionError).toBe('')
+    expect(result.current.memes).toEqual([{ id: 2 }])
+  })
+
   it('ignores late collection responses after unmount', async () => {
     let resolveFetch
     global.fetch.mockImplementationOnce(
@@ -552,6 +590,30 @@ describe('usePendingPolling', () => {
     expect(onPendingChanged).toHaveBeenCalledTimes(1)
     expect(result.current.pendingItems).toEqual([{ id: 1, analysis_status: 'done' }])
     expect(result.current.pollingActive).toBe(false)
+  })
+
+  it('stops polling and clears the queue when a poll lists no items', async () => {
+    vi.useFakeTimers()
+    const onPendingChanged = vi.fn()
+
+    global.fetch
+      .mockResolvedValueOnce(makeResponse({ items: [{ id: 1, analysis_status: 'pending' }] }))
+      .mockResolvedValueOnce(makeResponse({}))
+
+    const { result } = renderHook(() => usePendingPolling({ onPendingChanged }))
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(0)
+    })
+    expect(result.current.pollingActive).toBe(true)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+
+    expect(result.current.pendingItems).toEqual([])
+    expect(result.current.pollingActive).toBe(false)
+    expect(onPendingChanged).toHaveBeenCalledTimes(1)
   })
 
   it('keeps polling active when the poll fetch throws with pending items known', async () => {

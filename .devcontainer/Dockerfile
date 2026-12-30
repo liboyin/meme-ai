@@ -1,7 +1,7 @@
 FROM mcr.microsoft.com/devcontainers/python:3.15-bookworm
 
 RUN rm -f /etc/apt/sources.list.d/yarn.list /usr/share/keyrings/yarn-archive-keyring.gpg \
-    && su vscode -c "curl -fsSL https://deb.nodesource.com/setup_24.x | sudo -E bash -" \
+    && su vscode -c "curl -fsSL https://deb.nodesource.com/setup_26.x | sudo -E bash -" \
     && curl -fsSL -o /usr/share/keyrings/githubcli-archive-keyring.gpg https://cli.github.com/packages/githubcli-archive-keyring.gpg \
     && chmod go+r /usr/share/keyrings/githubcli-archive-keyring.gpg \
     && echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/githubcli-archive-keyring.gpg] https://cli.github.com/packages stable main" > /etc/apt/sources.list.d/github-cli.list \

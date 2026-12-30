@@ -157,6 +157,26 @@ describe('MemeDetailModal', () => {
     expect(screen.queryByText('Meme detail')).toBeNull()
   })
 
+  it('shows the image and placeholders while the details are still loading', () => {
+    render(
+      createElement(MemeDetailModal, {
+        detailId: 9,
+        detail: null,
+        detailLoading: true,
+        detailSaving: false,
+        detailError: '',
+        onClose: vi.fn(),
+        onSave: vi.fn(),
+        onDelete: vi.fn()
+      })
+    )
+
+    expect(screen.getByRole('dialog', { name: 'Meme detail' })).toBeTruthy()
+    expect(screen.getByAltText('Selected meme').getAttribute('src')).toBe('/api/memes/9/image')
+    expect(screen.getByText('Loading...')).toBeTruthy()
+    expect(screen.getByText('Loading metadata...')).toBeTruthy()
+  })
+
   it('renders details and requires confirmation before deleting', () => {
     const onClose = vi.fn()
     const onDelete = vi.fn()
