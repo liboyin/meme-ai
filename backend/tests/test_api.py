@@ -1,22 +1,17 @@
 import asyncio
 import hashlib
-import time
 from datetime import UTC, datetime
 
 from fastapi.testclient import TestClient
 
 
-def wait_for_status(client, meme_id, expected_status, timeout=1.5):
-    """Wait until a meme detail response reaches the expected analysis status."""
-    deadline = time.time() + timeout
-    while time.time() < deadline:
-        response = client.get(f"/api/memes/{meme_id}")
-        if response.status_code == 200:
-            data = response.json()
-            if data["analysis_status"] == expected_status:
-                return data
-        time.sleep(0.05)
-    raise AssertionError(f"Meme {meme_id} never reached status {expected_status!r}")
+def get_meme_with_status(client, meme_id, expected_status):
+    """Return a meme's detail response after checking its analysis status."""
+    response = client.get(f"/api/memes/{meme_id}")
+    assert response.status_code == 200
+    data = response.json()
+    assert data["analysis_status"] == expected_status
+    return data
 
 
 def run_worker_once(modules, *, worker_id="test-worker"):
@@ -28,6 +23,13 @@ def run_worker_once(modules, *, worker_id="test-worker"):
             poll_interval_seconds=0,
         )
     )
+
+
+def test_deployment_entrypoint_exposes_the_app(load_test_modules):
+    """Uvicorn loads backend.main:app in Docker and in development, so that name must stay the real app."""
+    from backend.main import app
+
+    assert app is load_test_modules(api_key="").main.app
 
 
 def test_full_backend_flow_with_mocked_llm(load_test_modules, image_bytes):
@@ -45,7 +47,7 @@ def test_full_backend_flow_with_mocked_llm(load_test_modules, image_bytes):
         meme_id = created_item["id"]
 
         run_worker_once(modules)
-        detail = wait_for_status(client, meme_id, "done")
+        detail = get_meme_with_status(client, meme_id, "done")
         assert detail["description"] == "Distracted partner eye-roll meme."
         assert detail["tags"] == ["dramatic", "reaction", "annoyed"]
 
@@ -193,6 +195,21 @@ def test_multi_upload_reports_duplicate_sha256_as_item_error(load_test_modules, 
     ]
 
 
+def test_upload_rejects_more_than_100_files(load_test_modules):
+    """An oversized batch is refused as a whole, so a client never gets a silently truncated upload."""
+    modules = load_test_modules(api_key="")
+    main = modules.main
+
+    with TestClient(main.app) as client:
+        response = client.post(
+            "/api/memes/upload",
+            files=[("files", (f"{index}.png", b"x", "image/png")) for index in range(101)],
+        )
+        assert response.status_code == 413
+        assert response.json()["detail"] == "Maximum 100 files per request"
+        assert client.get("/api/memes").json()["total"] == 0
+
+
 def test_upload_persists_phash(load_test_modules, image_bytes):
     """The perceptual hash computed at upload time is stored correctly in the database."""
     modules = load_test_modules(api_key="")
@@ -256,6 +273,22 @@ def test_image_and_thumbnail_endpoints_serve_cached_bytes(load_test_modules, ima
         assert image_cached.status_code == 304
 
         assert client.get("/api/memes/99999/thumbnail").status_code == 404
+
+
+def test_unknown_meme_id_returns_404_for_every_operation(load_test_modules):
+    """A meme deleted in another tab yields a clean 404 on read, edit, and delete, never a 500."""
+    modules = load_test_modules(api_key="")
+    main = modules.main
+
+    with TestClient(main.app) as client:
+        responses = {
+            "image": client.get("/api/memes/99999/image"),
+            "detail": client.get("/api/memes/99999"),
+            "update": client.put("/api/memes/99999", json={"description": "too late"}),
+            "delete": client.delete("/api/memes/99999"),
+        }
+
+    assert {name: response.status_code for name, response in responses.items()} == dict.fromkeys(responses, 404)
 
 
 def test_list_memes_supports_sorting(load_test_modules, image_bytes):
@@ -347,7 +380,7 @@ def test_missing_api_key_marks_uploads_error_and_blocks_llm_search(load_test_mod
         meme_id = upload.json()["items"][0]["id"]
 
         run_worker_once(modules)
-        detail = wait_for_status(client, meme_id, "error")
+        detail = get_meme_with_status(client, meme_id, "error")
         assert detail["analysis_error"] == (
             "LLM features are unavailable because OPENAI_API_KEY is not configured."
         )
@@ -380,7 +413,7 @@ def test_manual_metadata_update_reindexes_fts(load_test_modules, image_bytes):
         meme_id = upload.json()["items"][0]["id"]
 
         run_worker_once(modules)
-        detail = wait_for_status(client, meme_id, "error")
+        detail = get_meme_with_status(client, meme_id, "error")
         assert detail["analysis_status"] == "error"
 
         update = client.put(
@@ -402,6 +435,95 @@ def test_manual_metadata_update_reindexes_fts(load_test_modules, image_bytes):
         fuzzy = client.get("/api/search", params={"q": "deadpan meeting", "mode": "fuzzy"})
         assert fuzzy.status_code == 200
         assert fuzzy.json()["items"][0]["id"] == meme_id
+
+
+def test_metadata_update_normalises_user_input(load_test_modules, image_bytes):
+    """Blank text is stored as null and tags are trimmed and deduplicated, as the UI keys tags by value."""
+    modules = load_test_modules(api_key="")
+    main = modules.main
+
+    with TestClient(main.app) as client:
+        upload = client.post(
+            "/api/memes/upload",
+            files=[("files", ("normalise.png", image_bytes(), "image/png"))],
+        )
+        url = f"/api/memes/{upload.json()['items'][0]['id']}"
+
+        cleaned = client.put(
+            url,
+            json={"description": "  padded  ", "why_funny": "   ", "references": None, "tags": [" cat ", "cat", " "]},
+        ).json()
+        assert cleaned["description"] == "padded"
+        assert cleaned["why_funny"] is None
+        assert cleaned["references"] is None
+        assert cleaned["tags"] == ["cat"]
+
+        assert client.put(url, json={"tags": None}).json()["tags"] == []
+        # A bare string must not be split into one tag per character.
+        assert client.put(url, json={"tags": "cat"}).status_code == 422
+
+
+def test_ai_search_skips_the_llm_when_nothing_matches(monkeypatch, load_test_modules):
+    """An empty shortlist returns no results without spending an LLM call."""
+    modules = load_test_modules(api_key="test-key")
+    main = modules.main
+
+    async def unexpected_call(*_args):
+        raise AssertionError("llm_rank must not run for an empty shortlist")
+
+    monkeypatch.setattr(main, "llm_rank", unexpected_call)
+    with TestClient(main.app) as client:
+        response = client.post("/api/search/llm", json={"query": "nothing matches"})
+
+    assert response.status_code == 200
+    assert response.json() == {"items": []}
+
+
+def test_ai_search_drops_ids_that_the_llm_invents(monkeypatch, load_test_modules, image_bytes):
+    """An id outside the shortlist is ignored, so a hallucinated id cannot break the whole search."""
+    modules = load_test_modules(api_key="test-key")
+    main = modules.main
+
+    with TestClient(main.app) as client:
+        upload = client.post(
+            "/api/memes/upload",
+            files=[("files", ("real.png", image_bytes(), "image/png"))],
+        )
+        meme_id = upload.json()["items"][0]["id"]
+        client.put(f"/api/memes/{meme_id}", json={"description": "deadpan cat"})
+
+        async def rank_with_invented_id(_query, _candidates):
+            return [
+                {"id": meme_id + 1000, "score": 9.9, "reason": "invented"},
+                {"id": meme_id, "score": 7.0, "reason": "real"},
+            ]
+
+        monkeypatch.setattr(main, "llm_rank", rank_with_invented_id)
+        response = client.post("/api/search/llm", json={"query": "deadpan"})
+
+    assert response.status_code == 200
+    assert [(item["id"], item["score"]) for item in response.json()["items"]] == [(meme_id, 7.0)]
+
+
+def test_llm_unavailable_during_ranking_returns_503(monkeypatch, load_test_modules, image_bytes):
+    """A client that becomes unavailable mid-request gives the documented 503 body, not a 500."""
+    modules = load_test_modules(api_key="test-key")
+    main = modules.main
+
+    async def unavailable(_query, _candidates):
+        raise main.LLMUnavailableError(main.LLM_UNAVAILABLE_MESSAGE)
+
+    with TestClient(main.app) as client:
+        upload = client.post(
+            "/api/memes/upload",
+            files=[("files", ("cat.png", image_bytes(), "image/png"))],
+        )
+        client.put(f"/api/memes/{upload.json()['items'][0]['id']}", json={"description": "deadpan cat"})
+        monkeypatch.setattr(main, "llm_rank", unavailable)
+        response = client.post("/api/search/llm", json={"query": "deadpan"})
+
+    assert response.status_code == 503
+    assert response.json()["error"]["code"] == "llm_unavailable"
 
 
 def test_worker_processes_memes_left_pending_before_restart(load_test_modules, image_bytes):
@@ -433,7 +555,7 @@ def test_worker_processes_memes_left_pending_before_restart(load_test_modules, i
         assert pending.json()["items"] == [{"id": meme.id, "analysis_status": "pending"}]
 
         run_worker_once(modules)
-        detail = wait_for_status(client, meme.id, "done")
+        detail = get_meme_with_status(client, meme.id, "done")
 
     assert detail["filename"] == "recovered.jpg"
     assert detail["analysis_status"] == "done"

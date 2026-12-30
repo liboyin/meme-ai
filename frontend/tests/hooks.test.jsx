@@ -504,6 +504,25 @@ describe('usePendingPolling', () => {
     expect(result.current.pollingActive).toBe(false)
   })
 
+  it('does not start polling when the initial status request is rejected by the API', async () => {
+    global.fetch.mockResolvedValueOnce(
+      makeResponse({ items: [{ id: 1, analysis_status: 'pending' }] }, false)
+    )
+
+    const { result } = renderHook(() =>
+      usePendingPolling({ onPendingChanged: vi.fn() })
+    )
+
+    await act(async () => {
+      await Promise.resolve()
+      await Promise.resolve()
+      await Promise.resolve()
+    })
+
+    expect(result.current.pendingItems).toEqual([])
+    expect(result.current.pollingActive).toBe(false)
+  })
+
   it('polls when active, calls onPendingChanged when items change, stops when no pending items', async () => {
     vi.useFakeTimers()
     const onPendingChanged = vi.fn()
@@ -591,6 +610,29 @@ describe('usePendingPolling', () => {
     expect(result.current.pollingActive).toBe(true)
   })
 
+  it('stops polling after a failed poll when no known item is pending', async () => {
+    vi.useFakeTimers()
+
+    global.fetch
+      .mockResolvedValueOnce(makeResponse({}))
+      .mockRejectedValueOnce(new Error('Poll network failure'))
+
+    const { result } = renderHook(() =>
+      usePendingPolling({ onPendingChanged: vi.fn() })
+    )
+
+    act(() => {
+      result.current.bootstrapPending([{ id: 1, analysis_status: 'error' }])
+    })
+    expect(result.current.pollingActive).toBe(true)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+
+    expect(result.current.pollingActive).toBe(false)
+  })
+
   it('stable onPendingChanged identity does not restart the polling interval', async () => {
     vi.useFakeTimers()
 
@@ -644,6 +686,53 @@ describe('useUpload', () => {
     expect(result.current.uploadErrors).toEqual(['Nested upload error.'])
     expect(result.current.uploadProgress).toBe(0)
     expect(onCreated).not.toHaveBeenCalled()
+  })
+
+  it('sends no request when the file picker is cancelled', async () => {
+    const { result } = renderHook(() => useUpload({ onCreated: vi.fn() }))
+
+    await act(async () => {
+      await result.current.uploadFiles(null)
+    })
+
+    expect(axios.post).not.toHaveBeenCalled()
+    expect(result.current.uploadMessage).toBe('')
+  })
+
+  it('reports that nothing was uploaded when the response lists no items', async () => {
+    axios.post.mockResolvedValue({ data: {} })
+    const onCreated = vi.fn()
+    const { result } = renderHook(() => useUpload({ onCreated }))
+
+    await act(async () => {
+      await result.current.uploadFiles([new File(['a'], 'a.png', { type: 'image/png' })])
+    })
+
+    expect(result.current.uploadMessage).toBe('No files were uploaded.')
+    expect(result.current.uploadProgress).toBe(0)
+    expect(onCreated).not.toHaveBeenCalled()
+  })
+
+  it('counts only created files and lists each failure of a mixed batch', async () => {
+    const created = [
+      { filename: 'a.png', status: 'created', id: 1 },
+      { filename: 'b.png', status: 'created', id: 2 }
+    ]
+    axios.post.mockResolvedValue({
+      data: { items: [...created, { filename: 'c.gif', status: 'error', error: 'Unsupported file type' }] }
+    })
+    const onCreated = vi.fn()
+    const { result } = renderHook(() => useUpload({ onCreated }))
+
+    await act(async () => {
+      await result.current.uploadFiles(['a.png', 'b.png', 'c.gif'].map((name) => new File(['x'], name)))
+    })
+
+    expect(result.current.uploadMessage).toBe(
+      '2 memes uploaded. Analysis is running in the background.'
+    )
+    expect(result.current.uploadErrors).toEqual(['c.gif: Unsupported file type'])
+    expect(onCreated).toHaveBeenCalledWith(created)
   })
 })
 
@@ -798,6 +887,29 @@ describe('useDetailModal', () => {
     expect(result.current.detailError).toBe('Save failed.')
   })
 
+  it.each([
+    ['the API gives no detail', () => makeResponse({}, false)],
+    ['the request fails without a message', () => Promise.reject({})]
+  ])('saveMemeDetails always shows a message when %s', async (_case, saveResponse) => {
+    global.fetch
+      .mockResolvedValueOnce(makeResponse({ id: 4, description: 'loaded' }))
+      .mockImplementationOnce(saveResponse)
+
+    const { result } = renderHook(() =>
+      useDetailModal({ removePendingById: vi.fn(), refreshCollection: vi.fn() })
+    )
+    await act(async () => {
+      result.current.openDetail({ id: 4, description: 'preview' })
+    })
+
+    await act(async () => {
+      await result.current.saveMemeDetails({ description: 'updated' }).catch(() => {})
+    })
+
+    expect(result.current.detailError).toBe('Save failed.')
+    expect(result.current.detailSaving).toBe(false)
+  })
+
   it('saveMemeDetails returns null without fetching when detailId is null', async () => {
     const { result } = renderHook(() =>
       useDetailModal({ removePendingById: vi.fn(), refreshCollection: vi.fn() })
@@ -857,6 +969,31 @@ describe('useDetailModal', () => {
     })
 
     expect(result.current.detailError).toBe('Delete blocked.')
+  })
+
+  it.each([
+    ['the API gives no detail', () => makeResponse({}, false)],
+    ['the request fails without a message', () => Promise.reject({})]
+  ])('deleteMeme keeps the meme open with a message when %s', async (_case, deleteResponse) => {
+    global.fetch
+      .mockResolvedValueOnce(makeResponse({ id: 6, description: 'loaded' }))
+      .mockImplementationOnce(deleteResponse)
+    const refreshCollection = vi.fn()
+
+    const { result } = renderHook(() =>
+      useDetailModal({ removePendingById: vi.fn(), refreshCollection })
+    )
+    await act(async () => {
+      result.current.openDetail({ id: 6, description: 'preview' })
+    })
+
+    await act(async () => {
+      await result.current.deleteMeme(6)
+    })
+
+    expect(result.current.detailError).toBe('Delete failed.')
+    expect(result.current.detailId).toBe(6)
+    expect(refreshCollection).not.toHaveBeenCalled()
   })
 
   it('loadDetail ignores stale responses when detailId changes before the fetch resolves', async () => {

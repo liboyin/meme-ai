@@ -1,6 +1,7 @@
 import asyncio
 import json
 import signal
+import sqlite3
 from datetime import UTC, datetime
 from io import BytesIO
 from types import SimpleNamespace
@@ -280,6 +281,36 @@ def test_repository_get_thumbnail_prefers_thumbnail_and_falls_back(load_test_mod
     db.close()
 
 
+def test_repository_get_thumbnail_handles_a_delete_between_its_reads(load_test_modules):
+    """A legacy meme deleted between the two thumbnail queries reads as missing, not as a crash."""
+    modules = load_test_modules()
+    modules.init_db.init_db()
+
+    db = modules.database.SessionLocal()
+    raw, phash = image_bytes_with_phash(modules)
+    meme = modules.repository.MemeRepository(db).create_meme(
+        filename="legacy.png",
+        mime_type="image/png",
+        sha256="legacy-race",
+        phash=phash,
+        image_data=raw,
+        uploaded_at=datetime.now(UTC).isoformat(),
+    )
+
+    class DeletingConnection:
+        """Delete the meme from another connection just before the fallback read."""
+
+        def execute(self, sql, params):
+            if "image_data" in sql:
+                other = modules.database.SessionLocal()
+                assert modules.repository.MemeRepository(other).delete(meme.id)
+                other.close()
+            return db.execute(sql, params)
+
+    assert modules.repository.MemeRepository(DeletingConnection()).get_thumbnail(meme.id) is None
+    db.close()
+
+
 def test_repository_rejects_duplicate_sha256(load_test_modules):
     """DuplicateMemeError is raised and the original row is unchanged on sha256 collision."""
     modules = load_test_modules()
@@ -315,6 +346,34 @@ def test_repository_rejects_duplicate_sha256(load_test_modules):
     existing = repo.get_by_sha256("same-hash")
     assert existing is not None
     assert existing.filename == "first.png"
+    db.close()
+
+
+def test_repository_get_by_sha256_returns_none_for_unknown_hash(load_test_modules):
+    """An unknown hash reads as absent, which is how a caller tells a new image from a duplicate."""
+    modules = load_test_modules()
+    modules.init_db.init_db()
+
+    db = modules.database.SessionLocal()
+    assert modules.repository.MemeRepository(db).get_by_sha256("never-uploaded") is None
+    db.close()
+
+
+def test_repository_does_not_report_other_constraint_failures_as_duplicates(load_test_modules):
+    """A NOT NULL failure keeps its own error, so a bug is never shown to the user as a duplicate."""
+    modules = load_test_modules()
+    modules.init_db.init_db()
+
+    db = modules.database.SessionLocal()
+    with pytest.raises(sqlite3.IntegrityError, match="NOT NULL"):
+        modules.repository.MemeRepository(db).create_meme(
+            filename=None,
+            mime_type="image/png",
+            sha256="no-filename",
+            phash="0",
+            image_data=b"raw",
+            uploaded_at=datetime.now(UTC).isoformat(),
+        )
     db.close()
 
 
@@ -367,6 +426,45 @@ def test_repository_claim_pending_analysis_locks_queue_rows(load_test_modules):
     assert reclaimed.filename == "first.png"
     assert reclaimed.analysis_worker_id == "worker-c"
     assert reclaimed.analysis_attempts == 2
+    db.close()
+
+
+def test_repository_claim_rolls_back_when_the_lock_update_fails(load_test_modules):
+    """A failed claim leaves no open transaction, so the queue is not blocked for other workers."""
+    modules = load_test_modules()
+    modules.init_db.init_db()
+
+    db = modules.database.SessionLocal()
+    repo = modules.repository.MemeRepository(db)
+    raw, phash = image_bytes_with_phash(modules)
+    meme = repo.create_meme(
+        filename="queued.png",
+        mime_type="image/png",
+        sha256="queued",
+        phash=phash,
+        image_data=raw,
+        uploaded_at=datetime.now(UTC).isoformat(),
+    )
+    db.execute(
+        "CREATE TRIGGER fail_claim BEFORE UPDATE OF analysis_locked_at ON memes "
+        "BEGIN SELECT RAISE(ABORT, 'claim failed'); END"
+    )
+    db.commit()
+    claim = {
+        "worker_id": "worker-a",
+        "now": "2026-01-02T00:00:00+00:00",
+        "stale_before": "2026-01-01T00:00:00+00:00",
+    }
+
+    with pytest.raises(sqlite3.IntegrityError, match="claim failed"):
+        repo.claim_pending_analysis(**claim)
+    assert not db.in_transaction
+
+    db.execute("DROP TRIGGER fail_claim")
+    reclaimed = repo.claim_pending_analysis(**claim)
+    assert reclaimed is not None
+    assert reclaimed.id == meme.id
+    assert reclaimed.analysis_attempts == 1
     db.close()
 
 
@@ -747,6 +845,65 @@ async def test_run_worker_exits_immediately_when_stop_event_already_set(load_tes
         stale_lock_seconds=900,
         stop_event=stop_event,
     )
+
+
+@pytest.mark.anyio
+async def test_run_worker_drains_a_backlog_without_waiting_between_batches(monkeypatch, load_test_modules):
+    """The worker waits only after an empty batch, so a large upload is not slowed by the poll interval."""
+    modules = load_test_modules()
+    worker = modules.worker
+    stop_event = asyncio.Event()
+    batches = [3, 3, 0, 0]
+    events: list[str] = []
+
+    async def fake_process(**_kwargs):
+        claimed = batches.pop(0)
+        events.append(f"batch {claimed}")
+        if not batches:
+            stop_event.set()
+        return claimed
+
+    async def fake_wait_for(awaitable, timeout):
+        awaitable.close()
+        events.append(f"wait {timeout}")
+        if stop_event.is_set():
+            return
+        raise TimeoutError
+
+    monkeypatch.setattr(worker, "process_pending_batch", fake_process)
+    monkeypatch.setattr(worker, "asyncio", SimpleNamespace(wait_for=fake_wait_for))
+    await worker.run_worker(worker_id="drain", poll_interval_seconds=7.0, stop_event=stop_event)
+
+    assert events == ["batch 3", "batch 3", "batch 0", "wait 7.0", "batch 0", "wait 7.0"]
+
+
+@pytest.mark.anyio
+async def test_run_worker_without_stop_event_sleeps_between_empty_polls(monkeypatch, load_test_modules):
+    """An idle worker sleeps for the poll interval instead of spinning, and closes its client on exit."""
+    modules = load_test_modules()
+    worker = modules.worker
+    sleeps: list[float] = []
+    closed: list[bool] = []
+
+    async def fake_process(**_kwargs):
+        return 0
+
+    async def fake_sleep(seconds):
+        sleeps.append(seconds)
+        if len(sleeps) == 2:
+            raise asyncio.CancelledError
+
+    async def fake_close_client():
+        closed.append(True)
+
+    monkeypatch.setattr(worker, "process_pending_batch", fake_process)
+    monkeypatch.setattr(worker, "close_client", fake_close_client)
+    monkeypatch.setattr(worker, "asyncio", SimpleNamespace(sleep=fake_sleep))
+    with pytest.raises(asyncio.CancelledError):
+        await worker.run_worker(worker_id="idle", poll_interval_seconds=7.0)
+
+    assert sleeps == [7.0, 7.0]
+    assert closed == [True]
 
 
 @pytest.mark.anyio
