@@ -63,7 +63,8 @@ echo "Syncing backend development dependencies from uv.lock..."
 uv sync --locked --group dev
 
 echo "Upgrading frontend/package-lock.json to the latest compatible versions..."
-npm update --prefix frontend
+# The flags override the user's npm settings, which could change package.json or skip the lockfile.
+npm update --prefix frontend --no-save --package-lock
 
 echo "Running the gates..."
 scripts/run-gates.sh
