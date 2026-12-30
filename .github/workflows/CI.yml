@@ -28,7 +28,11 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
 
       - name: Run the gates
-        run: scripts/run-gates.sh
         env:
           # The base of the pull request, the previous tip of main, or main for a push to another branch.
-          CHECK_DOCS_BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || 'origin/main' }}
+          BASE: ${{ github.event.pull_request.base.sha || (github.ref == 'refs/heads/main' && github.event.before) || 'origin/main' }}
+        run: |
+          # The merge base leaves out changes that main gained after the branch started.
+          CHECK_DOCS_BASE="$(git merge-base "$BASE" HEAD)"
+          export CHECK_DOCS_BASE
+          scripts/run-gates.sh
