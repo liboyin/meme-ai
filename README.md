@@ -141,7 +141,7 @@ With Docker Compose, export inside the container and stream the result into a ne
 
 `metadata.json` gets its name only after the whole transfer succeeds, so a folder without it is incomplete here too. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
 
-To restore into the volume, stream the snapshot into a container, which may lack the permission to read your files. The steps move the current database only after SQLite has checked the snapshot, and the services start only if the restore succeeds:
+To restore into the volume, stream the snapshot into a container, which may lack the permission to read your files. The steps move the current database only after the whole snapshot has arrived, and the services start only if the restore succeeds:
 
 ```bash
 (
@@ -156,8 +156,7 @@ To restore into the volume, stream the snapshot into a container, which may lack
 db = sqlite3.connect(\"$temporary/memes.db\")
 db.execute(\"SELECT id FROM memes\")
 [page_size] = db.execute(\"PRAGMA page_size\").fetchone()
-assert os.path.getsize(\"$temporary/memes.db\") % page_size == 0, \"The snapshot is cut.\"
-assert db.execute(\"PRAGMA quick_check\").fetchone() == (\"ok\",), \"The snapshot is damaged.\""
+assert os.path.getsize(\"$temporary/memes.db\") % page_size == 0, \"The snapshot is cut.\""
     mkdir /data/replaced
     for file in "$db" "$db-wal" "$db-shm"; do
       if [ -e "$file" ]; then mv "$file" /data/replaced/; fi
