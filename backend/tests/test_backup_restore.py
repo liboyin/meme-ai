@@ -126,7 +126,8 @@ def host(tmp_path):
         }
         folder = Path("scripts") if relative else paths.root / "scripts"
         return subprocess.run(
-            ["/bin/bash", "-c", f'{setup}\nexec "$@"', "bash", folder / script, *arguments],
+            # With exec, Bash would make a relative path absolute.
+            ["/bin/bash", "-c", f'{setup}\n"$@"', "bash", folder / script, *arguments],
             check=False,
             cwd=paths.root if relative else paths.work,
             env=env,
