@@ -3,7 +3,9 @@
 import hashlib
 import json
 import os
+import runpy
 import sqlite3
+import sys
 from contextlib import closing
 
 import pytest
@@ -100,6 +102,17 @@ def test_export_holds_every_image_and_field(library, image_bytes, tmp_path, caps
     assert len(list((folder / "images").iterdir())) == 2
     assert dump_library(library) == before
     assert "Exported 2 memes" in capsys.readouterr().out
+
+
+def test_export_runs_as_a_module(library, image_bytes, monkeypatch, tmp_path):
+    """README tells the user to run python -m backend.app.export, so that command must do the export."""
+    add_meme(library, image_bytes())
+    monkeypatch.setattr(sys, "argv", ["export", str(tmp_path / "backup")])
+    monkeypatch.delitem(sys.modules, "backend.app.export")
+
+    runpy.run_module("backend.app.export", run_name="__main__")
+
+    assert len(read_metadata(tmp_path / "backup")) == 1
 
 
 def test_export_snapshot_restores_the_library(library, image_bytes, monkeypatch, tmp_path):
