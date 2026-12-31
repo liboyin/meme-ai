@@ -66,7 +66,7 @@ npm run dev
 
 Then open `http://localhost:5173` in your browser.
 
-The frontend uses the Vite proxy, so the browser talks to `/api/...` directly during development.
+The frontend uses the Vite proxy, so the browser talks to `/api/...` directly during development. Set `VITE_API_PROXY_TARGET` (default `http://127.0.0.1:8000`) to point the proxy at another backend URL.
 
 The devcontainer starts with `.env` loaded through Docker's `--env-file` option. Rebuild or reopen the container after changing `.env` so the container receives the updated environment variables.
 
@@ -79,11 +79,13 @@ For a production-style deployment, `docker-compose.yml` builds three services fr
 - `frontend` — nginx serving the built React app on port **80** and reverse-proxying `/api/` to the backend.
 
 ```bash
-cp .env.example .env   # set OPENAI_API_KEY for AI features
+cp .env.example .env   # optional; set OPENAI_API_KEY for AI features
 docker compose up --build
 ```
 
 Then open `http://localhost` (port 80). Notes:
+
+- The `.env` file is optional (`required: false` in `docker-compose.yml`), so offline browsing, uploads, and fuzzy search start even without `.env`.
 
 - The SQLite database is stored in the named volume `meme_data` (mounted at `/data`), so memes persist across restarts. `DB_PATH=/data/memes.db` is set for both backend and worker.
 - nginx allows uploads up to 250 MB (`client_max_body_size`) to cover a full 100-file × 2 MB batch. The browser talks to the same origin, so no CORS is involved in this deployment.
@@ -107,7 +109,7 @@ uv run --group dev mypy backend
 npm --prefix frontend run test
 ```
 
-`scripts/update-all-dependencies.sh` moves the Python and npm packages to the latest versions that `pyproject.toml` and `frontend/package.json` allow, and runs the gates. [tests/README.md](tests/README.md) describes how to write tests.
+`scripts/update-all-dependencies.sh` moves the Python and npm packages to the latest versions that `pyproject.toml` and `frontend/package.json` allow, and runs the gates. Use this script rather than running the synced `scripts/update-dependencies.sh` directly, because `default-groups = []` causes bare `uv sync --locked` to remove development tools from `.venv`. [tests/README.md](tests/README.md) describes how to write tests.
 
 ## Dev Container
 

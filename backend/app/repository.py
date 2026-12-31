@@ -32,6 +32,7 @@ class DuplicateMemeError(ValueError):
     """Raised when inserting a meme whose sha256 already exists."""
 
     def __init__(self, sha256: str, *, existing_id: int | None = None):
+        """Initialise the error with the duplicate sha256 digest and optional existing ID."""
         self.sha256 = sha256
         self.existing_id = existing_id
         super().__init__("A meme with the same sha256 already exists.")

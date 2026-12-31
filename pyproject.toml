@@ -33,9 +33,17 @@ dev = [
 extend-exclude = [".agents"]
 
 [tool.ruff.lint]
-# Layer isort, bugbear, pyupgrade, simplify, and comprehension rules on top of
-# ruff's default pycodestyle-error + pyflakes selection.
-extend-select = ["I", "B", "UP", "SIM", "C4"]
+# Layer isort, bugbear, pyupgrade, simplify, comprehension, and Google docstring
+# rules on top of ruff's default pycodestyle-error + pyflakes selection.
+extend-select = ["I", "B", "UP", "SIM", "C4", "D"]
+# Module and package docstrings are omitted across backend/app/.
+ignore = ["D100", "D104"]
+
+[tool.ruff.lint.pydocstyle]
+convention = "google"
+
+[tool.ruff.lint.per-file-ignores]
+"backend/tests/*" = ["D"]
 
 [tool.ruff.lint.flake8-bugbear]
 # FastAPI dependency markers are meant to be used as call-in-default arguments.

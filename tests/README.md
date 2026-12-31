@@ -12,8 +12,8 @@ This file owns the conventions for the tests of this project. [WORKFLOW.md](../W
 ## Style
 
 - Each Python test function has a one-line docstring that says why the behavior matters.
-- A new backend test imports the module under test as `import my_module as testee`. It calls `testee.function_name`, and it replaces attributes with `patch.object(testee, 'attribute', ...)`.
-- A test of code that reads the settings uses the `load_test_modules` fixture instead, because the fixture isolates the environment first.
+- Backend tests obtain modules under test through the `load_test_modules` fixture, because the fixture isolates the environment and disables `.env` loading first.
+- Backend tests replace attributes with pytest's `monkeypatch.setattr`.
 
 ## Owned state
 

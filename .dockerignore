@@ -40,13 +40,10 @@ assets
 
 # Runtime database
 memes.db
+memes.db-*
 
 # Documentation
 *.md
-CLAUDE.md
-REQUIREMENTS.md
-UAT_PLAN.md
-UAT_SETUP.md
 
 # Scripts
 scripts

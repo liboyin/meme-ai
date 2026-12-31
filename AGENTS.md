@@ -28,7 +28,6 @@ Development happens in the dev container that `.devcontainer/` defines. If an ag
 ## Implementation
 
 - Implement only what was asked. Do not add features or unrelated refactors.
-- New or changed Python functions outside tests MUST have Google-style docstrings.
 - Code SHOULD use current features of its languages, libraries and frameworks.
 
 ## Gates
