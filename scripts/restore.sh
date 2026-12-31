@@ -11,8 +11,9 @@ if [ $# -ne 1 ] || [[ $1 == "" || $1 == -* ]]; then
 fi
 # The container has another user, who may lack the permission to read the backup, so this shell opens the file.
 exec 3< "$1/memes.db"
-# The settings of the app and Docker Compose depend on the current folder.
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+# The settings of the app and Docker Compose depend on the current folder. An inherited CDPATH could lead to another
+# checkout, and to its library.
+CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 # Docker can lose the end of the input without an error. SQLite refuses a file that lacks a whole page, and an empty
 # file has no table, but SQLite accepts a cut in the last page.
@@ -23,9 +24,11 @@ db.execute("SELECT id FROM memes")
 if os.path.getsize(sys.argv[1]) % page_size:
     sys.exit("The snapshot is cut.")'
 
-# The arguments are the path of the database and the check. The snapshot is the standard input.
+# The arguments are the path of the database and the check. The snapshot is the standard input. Only the owner may read
+# the new files, because the backup can be private.
 # The -wal and -shm files move too, because SQLite could otherwise apply old changes to the restored database.
 steps='
+  umask 077
   db=$1
   folder=$(dirname "$db")
   temporary=$(mktemp -d "$folder/restore.XXXXXX")

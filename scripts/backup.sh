@@ -11,8 +11,9 @@ if [ $# -ne 1 ] || [[ $1 == "" || $1 == -* ]]; then
 fi
 folder=$1
 if [[ $folder != /* ]]; then folder=$PWD/$folder; fi
-# The settings of the app and Docker Compose depend on the current folder.
-cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
+# The settings of the app and Docker Compose depend on the current folder. An inherited CDPATH could lead to another
+# checkout, and to its library.
+CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
 if [ ! "$docker" ]; then
   exec uv run python -m backend.app.export "$folder"

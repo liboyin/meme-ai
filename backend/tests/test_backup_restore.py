@@ -33,7 +33,7 @@ def log(command):
     return int(command == os.environ["FAILING_COMMAND"])
 
 # Docker Compose finds its project through the current folder.
-assert os.path.exists("docker-compose.yml")
+assert os.path.samefile(".", os.environ["ROOT"])
 match sys.argv[1:]:
     case ["compose", "exec", "-T", "backend", "sh", options, script]:
         settings = {"DB_PATH": os.environ["DB_PATH"], "PYTHONPATH": os.environ["PYTHONPATH"]}
@@ -53,6 +53,8 @@ match sys.argv[1:]:
 UV = """\
 import os, sys
 
+# The app finds .env and a relative DB_PATH through the current folder.
+assert os.path.samefile(".", os.environ["ROOT"])
 [command, *arguments] = sys.argv[1:]
 assert command == "run"
 os.environ["PATH"] = os.environ["CONTAINER_PATH"]
@@ -99,7 +101,6 @@ def host(tmp_path):
     paths = SimpleNamespace(**{name: tmp_path / name for name in ("root", "work", "volume", "container_tmp")})
     for path in vars(paths).values():
         path.mkdir()
-    (paths.root / "docker-compose.yml").touch()
     (paths.root / "scripts").mkdir()
     for name in ("backup.sh", "restore.sh"):
         shutil.copy(ROOT / "scripts" / name, paths.root / "scripts")
@@ -111,9 +112,10 @@ def host(tmp_path):
     log = tmp_path / "docker.log"
     log.touch()
 
-    def run(script, *arguments, db_path=tmp_path / "memes.db", failing_command="", setup=""):
+    def run(script, *arguments, db_path=tmp_path / "memes.db", failing_command="", setup="", relative=False):
         env = {
             "PATH": str(tmp_path / "bin"),
+            "ROOT": str(paths.root),
             "DB_PATH": str(db_path),
             "PYTHONPATH": str(ROOT),
             "DOCKER_LOG": str(log),
@@ -122,10 +124,11 @@ def host(tmp_path):
             "CONTAINER_PATH": f"{container_bin}:{Path(sys.executable).parent}:{os.environ['PATH']}",
             "CONTAINER_TMPDIR": str(paths.container_tmp),
         }
+        folder = Path("scripts") if relative else paths.root / "scripts"
         return subprocess.run(
-            ["/bin/bash", "-c", f'{setup}\nexec "$@"', "bash", paths.root / "scripts" / script, *arguments],
+            ["/bin/bash", "-c", f'{setup}\nexec "$@"', "bash", folder / script, *arguments],
             check=False,
-            cwd=paths.work,
+            cwd=paths.root if relative else paths.work,
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
@@ -177,6 +180,19 @@ def test_scripts_refuse_wrong_arguments(script, arguments, host):
     assert f"Usage: scripts/{script} [--docker] FOLDER" in result.stderr
     assert list(host.work.iterdir()) == []
     assert host.docker_log() == []
+
+
+@pytest.mark.parametrize("options", [[], ["--docker"]])
+def test_scripts_stay_in_their_own_checkout(options, host, images, tmp_path):
+    """README calls the scripts by a relative path, and CDPATH must not lead them to the library of another checkout."""
+    (tmp_path / "other" / "scripts").mkdir(parents=True)
+    setup = f"export CDPATH={tmp_path / 'other'}"
+
+    backup = host.run("backup.sh", *options, host.work / "backup", setup=setup, relative=True)
+    restore = host.run("restore.sh", *options, host.work / "backup", setup=setup, relative=True)
+
+    assert backup.returncode == 0, backup.stderr
+    assert restore.returncode == 0, restore.stderr
 
 
 def assert_backup_failed(result, host):
@@ -359,14 +375,14 @@ def test_restore_refuses_a_cut_snapshot(size, restore, snapshot):
 def test_restore_brings_back_a_backup(options, host, images):
     """The snapshot of a real library must pass the check, and the app must be able to write to it afterwards."""
     assert host.run("backup.sh", *options, "backup").returncode == 0
-    # A backup can be private and read-only.
+    # A backup can be private and read-only. The restored database stays private under a common umask.
     (host.work / "backup" / "memes.db").chmod(0o400)
 
-    result = host.run("restore.sh", *options, "backup", db_path=host.volume / "memes.db")
+    result = host.run("restore.sh", *options, "backup", db_path=host.volume / "memes.db", setup="umask 022")
 
     assert result.returncode == 0, result.stderr
     database = host.volume / "memes.db"
-    assert database.stat().st_mode & 0o200
+    assert database.stat().st_mode & 0o777 == 0o600
     with closing(sqlite3.connect(database)) as db:
         assert [row[0] for row in db.execute("SELECT image_data FROM memes ORDER BY id")] == list(images.values())
 
