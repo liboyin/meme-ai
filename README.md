@@ -85,7 +85,7 @@ docker compose up --build
 
 Then open `http://localhost` (port 80). Notes:
 
-- The `.env` file is optional (`required: false` in `docker-compose.yml`), so offline browsing, uploads, and fuzzy search start even without `.env`.
+- The `.env` file is optional (`required: false` in `docker-compose.yml`, which requires Docker Compose 2.24.0 or later), so offline browsing, uploads, and fuzzy search start even without `.env`.
 
 - The SQLite database is stored in the named volume `meme_data` (mounted at `/data`), so memes persist across restarts. `DB_PATH=/data/memes.db` is set for both backend and worker.
 - nginx allows uploads up to 250 MB (`client_max_body_size`) to cover a full 100-file × 2 MB batch. The browser talks to the same origin, so no CORS is involved in this deployment.

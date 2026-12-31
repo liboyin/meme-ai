@@ -25,4 +25,5 @@ None.
 
 ## Deferred findings
 
-None.
+- Ruff `D` (`D103`) enforces missing docstrings on public functions and Google-style formatting on existing docstrings, but allows omitting a docstring on a private helper. [T20](closed/T20.md#review-and-evidence), finding 1. Trigger: Ruff adds a private-function docstring rule, or a private helper lands without a docstring.
+- `tests/README.md` states that `load_test_modules` disables `.env` loading "first", whereas `backend/tests/conftest.py` applies that override after importing backend modules (which defer settings access). [T20](closed/T20.md#review-and-evidence), finding 3. Trigger: the next edit to `tests/README.md`, such as [T19](open/T19.md).
