@@ -141,19 +141,26 @@ With Docker Compose, export inside the container and stream the result into a ne
 
 `metadata.json` gets its name only after the whole transfer succeeds, so a folder without it is incomplete here too. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
 
-To restore into the volume, run the same steps in a container. Your shell reads the snapshot and sends it to the container, because the container may lack the permission to read your files. The services start only if the restore succeeds:
+To restore into the volume, stream the snapshot into a container, which may lack the permission to read your files. It moves the current database only after the whole snapshot has arrived, and the services start only if the restore succeeds:
 
 ```bash
-docker compose stop backend worker &&
-  docker compose run --rm --no-deps -T backend sh -ec '
+(
+  set -e -o pipefail
+  docker compose stop backend worker
+  tar -C meme-backup -cf - memes.db | docker compose run --rm --no-deps -T backend sh -ec '
     db=/data/memes.db
+    temporary=$(mktemp -d /data/restore.XXXXXX)
+    trap "rm -r $temporary" EXIT
+    tar -C "$temporary" -xf -
+    if [ ! -f "$temporary/memes.db" ]; then echo "The backup has no file memes.db." >&2; exit 1; fi
     mkdir /data/replaced
     for file in "$db" "$db-wal" "$db-shm"; do
       if [ -e "$file" ]; then mv "$file" /data/replaced/; fi
     done
-    cat > "$db"
-  ' < meme-backup/memes.db &&
+    mv "$temporary/memes.db" "$db"
+  '
   docker compose up -d
+)
 ```
 
 Once the app shows your library again, delete the old files with `docker compose exec backend rm -r /data/replaced`.

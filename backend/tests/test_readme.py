@@ -47,7 +47,7 @@ match sys.argv[1:]:
         sys.exit(f"unexpected docker command: {arguments}")
 """
 
-# This stand-in for tar in the container ends the stream early but reports success, as a lost connection can.
+# This stand-in for tar ends the stream early but reports success, as a lost connection can.
 CUT_TAR = """\
 import io, subprocess, sys, tarfile
 
@@ -120,7 +120,11 @@ def host(tmp_path):
         )
 
     return SimpleNamespace(
-        **vars(paths), container_bin=container_bin, run=run, docker_log=lambda: log.read_text().split()
+        **vars(paths),
+        tar=tmp_path / "bin" / "tar",
+        container_bin=container_bin,
+        run=run,
+        docker_log=lambda: log.read_text().split(),
     )
 
 
@@ -270,6 +274,7 @@ def test_restore_replaces_the_database(current, restore):
     assert result.returncode == 0, result.stderr
     files = read_files(restore.folder)
     assert files == {"memes.db": b"snapshot", **NEIGHBORS, **{f"replaced/{name}": current[name] for name in current}}
+    assert not list(restore.folder.glob("restore.*"))
     assert read_files(restore.backup) == {"memes.db": b"snapshot"}
     assert restore.services_started()
 
@@ -289,7 +294,7 @@ def test_restore_keeps_the_files_of_an_earlier_restore(restore, host):
 def test_restore_keeps_the_database_if_the_backup_is_missing(restore, host):
     """The app would create an empty library in place of the missing one, so the services must stay stopped.
 
-    The Docker steps read the backup first, so there the database also stays in its place.
+    The Docker steps receive the backup first, so there the database also stays in its place.
     """
     write_files(restore.folder, CURRENT_DATABASE)
     (restore.backup / "memes.db").unlink()
@@ -321,6 +326,30 @@ def test_local_restore_accepts_another_database_name(host):
         "replaced/library.db": b"current",
         "replaced/library.db-wal": b"recent",
     }
+
+
+@pytest.mark.parametrize("failure", ["cut", "directory", "empty stream"])
+def test_docker_restore_checks_the_snapshot_first(failure, host):
+    """Docker can lose the end of the stream without an error, and the app would start on a damaged or empty library."""
+    write_files(host.volume, CURRENT_DATABASE)
+    snapshot = host.work / "meme-backup" / "memes.db"
+    snapshot.parent.mkdir()
+    if failure == "directory":
+        # Docker creates a folder for a missing file that a command mounts.
+        snapshot.mkdir()
+    else:
+        snapshot.write_bytes(b"snapshot" * 10_000)
+        source = CUT_TAR.format(tar=shutil.which("tar"), member="memes.db", inside=True) if failure == "cut" else ""
+        # The tool is a link to the real tar, which must not be overwritten.
+        host.tar.unlink()
+        write_script(host.tar, source)
+
+    result = host.run(readme_block("docker compose run"))
+
+    assert result.returncode != 0
+    assert read_files(host.volume) == CURRENT_DATABASE
+    assert {path.name for path in host.volume.iterdir()} == CURRENT_DATABASE.keys()
+    assert host.docker_log() == ["stop", "run"]
 
 
 def test_docker_restore_needs_stopped_services(host):
