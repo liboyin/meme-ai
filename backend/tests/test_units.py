@@ -1069,7 +1069,9 @@ def test_update_search_fields_marks_errored_meme_as_done(load_test_modules):
         analysis_status="error",
         analysis_error="LLM features are unavailable because OPENAI_API_KEY is not configured.",
     )
-    assert repo.get_metadata(meme_id).analysis_status == "error"
+    errored = repo.get_metadata(meme_id)
+    assert errored.analysis_status == "error"
+    assert errored.analysis_error is not None
 
     updated = repo.update_search_fields(
         meme_id,
@@ -1269,6 +1271,8 @@ async def test_llm_rank_passes_on_a_missing_api_key(load_test_modules):
         {"id": 2, "score": "oops"},
         {"id": 2, "score": None},
         {"id": float("inf"), "score": 5},
+        {"id": 2.5, "score": 5},
+        {"id": True, "score": 5},
         {"id": 2, "score": float("nan")},
         {"id": 2, "score": float("inf")},
         {"id": 999, "score": 10},
@@ -1286,6 +1290,15 @@ async def test_llm_rank_skips_only_the_malformed_item(malformed, monkeypatch, lo
         {"id": 3, "score": 8.0, "reason": "good"},
         {"id": 1, "score": 3.0, "reason": ""},
     ]
+
+
+@pytest.mark.anyio
+async def test_llm_rank_returns_only_text_that_a_response_can_encode(monkeypatch, load_test_modules):
+    """An emoji that the LLM cut in half must not turn the whole search into a 500 response."""
+    llm = load_test_modules().llm
+    fake_ranking_replies(monkeypatch, llm, json.loads(r'[{"id": 1, "score": 5, "reason": "cut \ud83d emoji 🎭"}]'))
+
+    assert await llm.llm_rank("dramatic", CANDIDATES[:1]) == [{"id": 1, "score": 5.0, "reason": "cut ? emoji 🎭"}]
 
 
 @pytest.mark.anyio

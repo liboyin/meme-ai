@@ -294,20 +294,19 @@ def _parse_rankings(parsed: Any) -> list[dict]:
 
     rankings: list[dict] = []
     for item in items:
-        ranking: dict[str, Any] | None
         try:
-            ranking = {
-                "id": int(item["id"]),
-                "score": float(item["score"]),
-                "reason": str(item.get("reason", "")).strip(),
-            }
+            meme_id, score = int(item["id"]), float(item["score"])
+            # int() turns 1.75 and true into 1, which would credit the wrong meme.
+            is_whole = not isinstance(item["id"], bool) and float(item["id"]) == meme_id
         except (KeyError, OverflowError, TypeError, ValueError):
-            ranking = None
+            is_whole, score = False, math.nan
         # json.loads accepts NaN and Infinity, which would break the order and the JSON of the response.
-        if ranking is None or not math.isfinite(ranking["score"]):
+        if not is_whole or not math.isfinite(score):
             logger.warning("Skipping malformed LLM ranking item: %r", item)
             continue
-        rankings.append(ranking)
+        # json.loads also accepts half of a surrogate pair, which no response can encode.
+        reason = str(item.get("reason", "")).encode("utf-8", "replace").decode("utf-8").strip()
+        rankings.append({"id": meme_id, "score": score, "reason": reason})
     return rankings
 
 
