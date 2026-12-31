@@ -25,7 +25,7 @@ export default function useDetailModal({
   const [detail, setDetail] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [busyIds, setBusyIds] = useState([])
-  const [detailLoadFailed, setDetailLoadFailed] = useState(false)
+  const [detailLoadError, setDetailLoadError] = useState('')
   const [loadAttempt, setLoadAttempt] = useState(0)
   const [detailError, setDetailError] = useState('')
   const openIdRef = useRef(null)
@@ -36,7 +36,7 @@ export default function useDetailModal({
     let cancelled = false
 
     async function loadDetail() {
-      setDetailLoadFailed(false)
+      setDetailLoadError('')
       if (detailId === null) {
         setDetail(null)
         setDetailLoading(false)
@@ -57,8 +57,7 @@ export default function useDetailModal({
         }
       } catch (error) {
         if (!isOutdated()) {
-          setDetailLoadFailed(true)
-          setDetailError(error.message || 'Could not load meme details.')
+          setDetailLoadError(error.message || 'Could not load meme details.')
         }
       } finally {
         if (!cancelled) {
@@ -95,9 +94,15 @@ export default function useDetailModal({
   /**
    * Open the dialog with the known fields of a meme, and load the rest.
    *
+   * The keyboard can reach a card behind the dialog. The card of the open meme changes nothing, because its text can
+   * be older than the loaded details.
+   *
    * @param {object} meme - The meme of the selected card.
    */
   function openDetail(meme) {
+    if (meme.id === openIdRef.current) {
+      return
+    }
     openIdRef.current = meme.id
     setDetailId(meme.id)
     setDetail(meme)
@@ -143,8 +148,7 @@ export default function useDetailModal({
         shownSavesRef.current += 1
         setDetail(data)
         // The saved details are current, so an earlier failure to load them no longer matters.
-        setDetailLoadFailed(false)
-        setDetailError('')
+        setDetailLoadError('')
       }
       removePendingById(detailId)
       updateSearchResult(data)
@@ -190,7 +194,7 @@ export default function useDetailModal({
     detailId,
     detail,
     detailLoading,
-    detailLoadFailed,
+    detailLoadError,
     detailSaving,
     detailError,
     openDetail,

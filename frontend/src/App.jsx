@@ -65,7 +65,7 @@ export default function App() {
     detailId,
     detail,
     detailLoading,
-    detailLoadFailed,
+    detailLoadError,
     detailSaving,
     detailError,
     openDetail,
@@ -148,7 +148,7 @@ export default function App() {
         detailId={detailId}
         detail={detail}
         detailLoading={detailLoading}
-        detailLoadFailed={detailLoadFailed}
+        detailLoadError={detailLoadError}
         detailSaving={detailSaving}
         detailError={detailError}
         onClose={closeDetail}

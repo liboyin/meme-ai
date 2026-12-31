@@ -1073,8 +1073,7 @@ describe('useDetailModal', () => {
 
     await open(result, 11)
 
-    expect(result.current.detailError).toBe(message)
-    expect(result.current.detailLoadFailed).toBe(true)
+    expect(result.current.detailLoadError).toBe(message)
     expect(result.current.detail).toEqual({ id: 11, description: 'preview' })
     expect(result.current.detailLoading).toBe(false)
   })
@@ -1092,14 +1091,13 @@ describe('useDetailModal', () => {
     })
     expect(global.fetch.mock.calls).toEqual([['/api/memes/11'], ['/api/memes/11']])
     expect(result.current.detailLoading).toBe(true)
-    expect(result.current.detailLoadFailed).toBe(false)
-    expect(result.current.detailError).toBe('')
+    expect(result.current.detailLoadError).toBe('')
 
     await act(async () => {
       retry.resolve(makeResponse({ id: 11, description: 'loaded' }))
     })
     expect(result.current.detail).toEqual({ id: 11, description: 'loaded' })
-    expect(result.current.detailLoadFailed).toBe(false)
+    expect(result.current.detailLoadError).toBe('')
   })
 
   it('a failed load does not carry over to the next meme', async () => {
@@ -1111,11 +1109,22 @@ describe('useDetailModal', () => {
     act(() => {
       result.current.closeDetail()
     })
-    expect(result.current.detailLoadFailed).toBe(false)
+    expect(result.current.detailLoadError).toBe('')
 
     await open(result, 12)
 
-    expect(result.current.detailLoadFailed).toBe(false)
+    expect(result.current.detailLoadError).toBe('')
+  })
+
+  it('openDetail keeps the loaded details when the card of the open meme is selected again', async () => {
+    global.fetch.mockResolvedValueOnce(makeResponse({ id: 11, description: 'newer text' }))
+    const { result } = renderDetailModal()
+    await open(result, 11)
+
+    await open(result, 11)
+
+    expect(result.current.detail).toEqual({ id: 11, description: 'newer text' })
+    expect(global.fetch).toHaveBeenCalledTimes(1)
   })
 
   it('loadDetail ignores stale responses when detailId changes before the fetch resolves', async () => {
@@ -1199,16 +1208,15 @@ describe('useDetailModal', () => {
     })
 
     expect(result.current.detail).toEqual({ id: 3, description: 'saved' })
-    expect(result.current.detailLoadFailed).toBe(false)
-    expect(result.current.detailError).toBe('')
+    expect(result.current.detailLoadError).toBe('')
     expect(result.current.detailLoading).toBe(false)
   })
 
   it.each([
-    ['success', makeResponse({ id: 3, description: 'saved' }), false, '', 'saved'],
-    ['failure', makeResponse({ detail: 'Save blocked.' }, false), true, 'Save blocked.', 'preview']
+    ['success', makeResponse({ id: 3, description: 'saved' }), '', '', 'saved'],
+    ['failure', makeResponse({ detail: 'Save blocked.' }, false), 'Could not load meme details.', 'Save blocked.', 'preview']
   ])('a save that ends after a failed load of its reopened meme with a %s', async (
-    _case, response, loadFailed, message, description
+    _case, response, loadError, message, description
   ) => {
     const save = deferred()
     global.fetch
@@ -1224,13 +1232,13 @@ describe('useDetailModal', () => {
       result.current.closeDetail()
     })
     await open(result, 3)
-    expect(result.current.detailLoadFailed).toBe(true)
+    expect(result.current.detailLoadError).toBe('Could not load meme details.')
 
     await act(async () => {
       save.resolve(response)
     })
 
-    expect(result.current.detailLoadFailed).toBe(loadFailed)
+    expect(result.current.detailLoadError).toBe(loadError)
     expect(result.current.detailError).toBe(message)
     expect(result.current.detail.description).toBe(description)
   })

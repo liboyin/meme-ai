@@ -346,12 +346,19 @@ describe('App', () => {
       detail: [
         makeResponse({ detail: 'Load broke.' }, false),
         makeResponse({ id: 11, filename: 'retry.png', description: 'newer text', analysis_status: 'done', tags: [] })
-      ]
+      ],
+      delete: makeResponse({ detail: 'Delete blocked.' }, false)
     })
     render(createElement(App))
     fireEvent.click(await screen.findByText('retry.png'))
     expect(await screen.findByText('Load broke.')).toBeTruthy()
     expect(screen.getByText('Edit fields').disabled).toBe(true)
+
+    // The error of a delete does not replace the load error, which says what "Try again" repeats.
+    fireEvent.click(screen.getByText('Delete meme'))
+    fireEvent.click(screen.getByText('Delete permanently'))
+    expect(await screen.findByText('Delete blocked.')).toBeTruthy()
+    expect(screen.getByText('Load broke.')).toBeTruthy()
 
     fireEvent.click(screen.getByText('Try again'))
     expect(await screen.findByText('newer text')).toBeTruthy()
@@ -359,6 +366,8 @@ describe('App', () => {
     expect(screen.queryByText('Load broke.')).toBeNull()
     expect(screen.queryByText('Try again')).toBeNull()
 
+    // The keyboard can still reach the outdated card behind the dialog.
+    fireEvent.click(screen.getByText('old card text'))
     fireEvent.click(screen.getByText('Edit fields'))
     expect(screen.getByLabelText('Description').value).toBe('newer text')
   })

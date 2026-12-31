@@ -307,14 +307,14 @@ describe('MemeDetailModal', () => {
 
   it.each([
     ['load', { detailLoading: true }],
-    ['could not be loaded', { detailLoadFailed: true }]
+    ['could not be loaded', { detailLoadError: 'Load broke.' }]
   ])('starts no draft from a card whose details %s', (_case, state) => {
     const show = (props) =>
       createElement(MemeDetailModal, {
         detailId: 9,
         detail: { filename: 'focus.png', description: 'old card text', tags: [] },
         detailLoading: false,
-        detailLoadFailed: false,
+        detailLoadError: '',
         detailSaving: false,
         detailError: '',
         onClose: vi.fn(),

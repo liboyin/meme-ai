@@ -39,7 +39,7 @@ function MemeDetailDialog({
   detailId,
   detail,
   detailLoading,
-  detailLoadFailed,
+  detailLoadError,
   detailSaving,
   detailError,
   onClose,
@@ -116,12 +116,15 @@ function MemeDetailDialog({
               <span className="metaText">{detail?.mime_type || 'Loading metadata...'}</span>
             </div>
             {detailLoading && <p className="statusText">Refreshing details...</p>}
-            {detailError && <p className="errorText">{detailError}</p>}
-            {detailLoadFailed && (
-              <button className="secondaryButton" type="button" onClick={onRetryLoad}>
-                Try again
-              </button>
+            {detailLoadError && (
+              <>
+                <p className="errorText">{detailLoadError}</p>
+                <button className="secondaryButton" type="button" onClick={onRetryLoad}>
+                  Try again
+                </button>
+              </>
             )}
+            {detailError && <p className="errorText">{detailError}</p>}
             {detail?.analysis_status === 'error' && detail?.analysis_error && (
               <p className="errorText">{detail.analysis_error}</p>
             )}
@@ -134,7 +137,7 @@ function MemeDetailDialog({
                       className="secondaryButton"
                       type="button"
                       onClick={startEditing}
-                      disabled={detailLoading || detailLoadFailed || detailSaving}
+                      disabled={detailLoading || detailSaving || !!detailLoadError}
                     >
                       Edit fields
                     </button>
