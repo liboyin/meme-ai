@@ -17,9 +17,9 @@ export default function useSearch() {
   const aiRequestIdRef = useRef(0)
   // The edits (a meme) and deletes (null) by ID since the query was typed. A search response can predate them.
   const changedMemesRef = useRef(new Map())
+  const cancelFuzzyRef = useRef(() => {})
 
   const hasSearchQuery = useMemo(() => searchQuery.trim().length > 0, [searchQuery])
-  const showsAiResults = searchMode === 'llm'
 
   /**
    * Update the query and reset stale AI results before fuzzy search refreshes.
@@ -75,9 +75,8 @@ export default function useSearch() {
     setSearchResults(applyChanges)
   }
 
-  // This depends on showsAiResults and not on searchMode, because the end of a fuzzy search must not start another.
   useEffect(() => {
-    if (!hasSearchQuery || showsAiResults) {
+    if (!hasSearchQuery) {
       return undefined
     }
 
@@ -106,11 +105,23 @@ export default function useSearch() {
       }
     }, 300)
 
-    return () => {
+    function cancel() {
       cancelled = true
       window.clearTimeout(timeoutId)
     }
-  }, [hasSearchQuery, searchQuery, showsAiResults])
+
+    cancelFuzzyRef.current = cancel
+    return cancel
+  }, [hasSearchQuery, searchQuery])
+
+  /** Show the outcome of an AI search, which replaces a fuzzy search that still runs. */
+  function showAiOutcome(results, errorMessage) {
+    cancelFuzzyRef.current()
+    setSearchLoading(false)
+    setSearchMode('llm')
+    setSearchResults(applyChanges(results))
+    setSearchError(errorMessage)
+  }
 
   async function runAiSearch() {
     if (!hasSearchQuery) {
@@ -133,20 +144,15 @@ export default function useSearch() {
       if (aiRequestIdRef.current !== requestId || latestQueryRef.current.trim() !== requestQuery) {
         return
       }
-      setSearchMode('llm')
-      setSearchResults(applyChanges(data.items || []))
+      showAiOutcome(data.items || [], '')
     } catch (error) {
       if (aiRequestIdRef.current !== requestId || latestQueryRef.current.trim() !== requestQuery) {
         return
       }
-      setSearchMode('llm')
-      setSearchResults([])
-      setSearchError(error.message || 'AI search failed.')
+      showAiOutcome([], error.message || 'AI search failed.')
     } finally {
       if (aiRequestIdRef.current === requestId) {
         setLlmLoading(false)
-        // The AI results cancel a fuzzy search that still runs, so it cannot reset its own loading state.
-        setSearchLoading(false)
       }
     }
   }

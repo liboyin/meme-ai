@@ -126,6 +126,7 @@ function MemeDetailDialog({
                       className="secondaryButton"
                       type="button"
                       onClick={startEditing}
+                      disabled={detailSaving}
                     >
                       Edit fields
                     </button>

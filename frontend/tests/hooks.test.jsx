@@ -475,6 +475,72 @@ describe('useSearch', () => {
     expect(result.current.searchResults).toEqual([{ id: 20 }])
   })
 
+  it('keeps the AI results when both searches of a query end at the same time', async () => {
+    vi.useFakeTimers()
+    const fuzzySearch = deferred()
+    const aiSearch = deferred()
+    global.fetch
+      .mockImplementationOnce(() => fuzzySearch.promise)
+      .mockImplementationOnce(() => aiSearch.promise)
+    const { result } = renderHook(() => useSearch())
+    await search(result, 'cats')
+    act(() => {
+      result.current.runAiSearch()
+    })
+
+    await act(async () => {
+      aiSearch.resolve(makeResponse({ items: [{ id: 20 }] }))
+      fuzzySearch.resolve(makeResponse({ items: [{ id: 10 }] }))
+    })
+
+    expect(result.current.searchMode).toBe('llm')
+    expect(result.current.searchResults).toEqual([{ id: 20 }])
+  })
+
+  it('sends no fuzzy request when the AI results arrive before it starts', async () => {
+    vi.useFakeTimers()
+    global.fetch.mockResolvedValueOnce(makeResponse({ items: [{ id: 20 }] }))
+    const { result } = renderHook(() => useSearch())
+    act(() => {
+      result.current.setSearchQuery('cats')
+    })
+
+    await act(async () => {
+      await result.current.runAiSearch()
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+    expect(result.current.searchResults).toEqual([{ id: 20 }])
+  })
+
+  it('clears the error of a fuzzy search that failed while a successful AI search ran', async () => {
+    vi.useFakeTimers()
+    const fuzzySearch = deferred()
+    const aiSearch = deferred()
+    global.fetch
+      .mockImplementationOnce(() => fuzzySearch.promise)
+      .mockImplementationOnce(() => aiSearch.promise)
+    const { result } = renderHook(() => useSearch())
+    await search(result, 'cats')
+    act(() => {
+      result.current.runAiSearch()
+    })
+    await act(async () => {
+      fuzzySearch.resolve(makeHtmlResponse())
+    })
+    expect(result.current.searchError).toBe('Fuzzy search failed.')
+
+    await act(async () => {
+      aiSearch.resolve(makeResponse({ items: [{ id: 20 }] }))
+    })
+
+    expect(result.current.searchError).toBe('')
+    expect(result.current.searchResults).toEqual([{ id: 20 }])
+  })
+
   it('shows an edit and a delete in the results without a new search', async () => {
     vi.useFakeTimers()
     global.fetch.mockResolvedValueOnce(
@@ -1074,6 +1140,25 @@ describe('useDetailModal', () => {
     expect(callbacks.refreshCollection).toHaveBeenCalledTimes(1)
   })
 
+  it('keeps the saved details when the first load of the meme ends after the save', async () => {
+    const details = deferred()
+    global.fetch
+      .mockImplementationOnce(() => details.promise)
+      .mockResolvedValueOnce(makeResponse({ id: 3, description: 'saved' }))
+    const { result } = renderDetailModal()
+    await open(result, 3)
+    await act(async () => {
+      await result.current.saveMemeDetails({ description: 'saved' })
+    })
+
+    await act(async () => {
+      details.resolve(makeResponse({ id: 3, description: 'old' }))
+    })
+
+    expect(result.current.detail).toEqual({ id: 3, description: 'saved' })
+    expect(result.current.detailLoading).toBe(false)
+  })
+
   it('saveMemeDetails returns null without fetching when detailId is null', async () => {
     const { result } = renderDetailModal()
 
@@ -1197,6 +1282,24 @@ describe('useDetailModal', () => {
       expect(result.current.detailSaving).toBe(true)
       expect(callbacks[searchCallback]).toHaveBeenCalledTimes(updates)
       expect(callbacks.refreshCollection).toHaveBeenCalledTimes(updates)
+    })
+
+    it('keeps its meme locked when the user opens it again', async () => {
+      const { result, request } = await startAction()
+      global.fetch.mockResolvedValueOnce(makeResponse({ id: 1, description: 'first' }))
+      act(() => {
+        result.current.closeDetail()
+      })
+      expect(result.current.detailSaving).toBe(false)
+
+      await open(result, 1)
+      expect(result.current.detailSaving).toBe(true)
+
+      await act(async () => {
+        request.resolve(makeResponse({ detail: 'Late failure.' }, false))
+      })
+      expect(result.current.detailSaving).toBe(false)
+      expect(result.current.detailError).toBe('Late failure.')
     })
 
     it('leaves a closed dialog closed', async () => {

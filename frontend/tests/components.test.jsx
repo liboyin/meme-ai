@@ -279,7 +279,7 @@ describe('MemeDetailModal', () => {
     expect(screen.getByText('Delete meme')).toBeTruthy()
   })
 
-  it('blocks every delete button while a request is in flight', () => {
+  it('blocks a new draft and every delete button while a request is in flight', () => {
     const show = (detailSaving) =>
       createElement(MemeDetailModal, {
         detailId: 9,
@@ -293,8 +293,10 @@ describe('MemeDetailModal', () => {
       })
     const { rerender } = render(show(true))
     expect(screen.getByText('Delete meme').disabled).toBe(true)
+    expect(screen.getByText('Edit fields').disabled).toBe(true)
 
     rerender(show(false))
+    expect(screen.getByText('Edit fields').disabled).toBe(false)
     fireEvent.click(screen.getByText('Delete meme'))
     expect(screen.getByText('Delete permanently').disabled).toBe(false)
 

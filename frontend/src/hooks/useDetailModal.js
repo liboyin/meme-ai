@@ -5,7 +5,8 @@ import readJson from '../readJson'
  * Manage the detail dialog: load, edit, and delete one meme.
  *
  * A save or a delete can end after the user closed the dialog or opened another meme. It then still updates the
- * gallery and the search results, but it leaves the dialog alone.
+ * gallery and the search results, but it leaves the dialog alone. Until it ends, its meme stays locked, also after the
+ * user opens it again. Otherwise, a late response could hide or undo a newer change.
  *
  * @param {object} options
  * @param {(id: number) => void} options.removePendingById - Stops tracking the analysis of a changed meme.
@@ -23,9 +24,11 @@ export default function useDetailModal({
   const [detailId, setDetailId] = useState(null)
   const [detail, setDetail] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
-  const [detailSaving, setDetailSaving] = useState(false)
+  const [busyIds, setBusyIds] = useState([])
   const [detailError, setDetailError] = useState('')
   const openIdRef = useRef(null)
+  const shownSavesRef = useRef(0)
+  const detailSaving = busyIds.includes(detailId)
 
   useEffect(() => {
     let cancelled = false
@@ -38,12 +41,14 @@ export default function useDetailModal({
         return
       }
 
+      const shownSaves = shownSavesRef.current
       try {
         setDetailLoading(true)
         setDetailError('')
         const response = await fetch(`/api/memes/${detailId}`)
         const data = await readJson(response)
-        if (!cancelled) {
+        // A save that ended meanwhile gave newer details than this response.
+        if (!cancelled && shownSavesRef.current === shownSaves) {
           setDetail(data)
         }
       } catch (error) {
@@ -65,6 +70,24 @@ export default function useDetailModal({
   }, [detailId])
 
   /**
+   * Lock a meme until its save or delete has ended.
+   *
+   * @param {number} id - The ID of the meme.
+   */
+  function lock(id) {
+    setBusyIds((ids) => [...ids, id])
+  }
+
+  /**
+   * Unlock a meme after its save or delete.
+   *
+   * @param {number} id - The ID of the meme.
+   */
+  function unlock(id) {
+    setBusyIds((ids) => ids.filter((busyId) => busyId !== id))
+  }
+
+  /**
    * Open the dialog with the known fields of a meme, and load the rest.
    *
    * @param {object} meme - The meme of the selected card.
@@ -73,7 +96,6 @@ export default function useDetailModal({
     openIdRef.current = meme.id
     setDetailId(meme.id)
     setDetail(meme)
-    setDetailSaving(false)
     setDetailError('')
   }
 
@@ -82,7 +104,6 @@ export default function useDetailModal({
     openIdRef.current = null
     setDetailId(null)
     setDetail(null)
-    setDetailSaving(false)
     setDetailError('')
   }
 
@@ -99,7 +120,7 @@ export default function useDetailModal({
     }
 
     try {
-      setDetailSaving(true)
+      lock(detailId)
       setDetailError('')
       const response = await fetch(`/api/memes/${detailId}`, {
         method: 'PUT',
@@ -109,6 +130,7 @@ export default function useDetailModal({
       const data = await readJson(response)
 
       if (openIdRef.current === detailId) {
+        shownSavesRef.current += 1
         setDetail(data)
       }
       removePendingById(detailId)
@@ -121,9 +143,7 @@ export default function useDetailModal({
       }
       throw error
     } finally {
-      if (openIdRef.current === detailId) {
-        setDetailSaving(false)
-      }
+      unlock(detailId)
     }
   }
 
@@ -134,7 +154,7 @@ export default function useDetailModal({
    */
   async function deleteMeme(id) {
     try {
-      setDetailSaving(true)
+      lock(id)
       setDetailError('')
       const response = await fetch(`/api/memes/${id}`, { method: 'DELETE' })
       await readJson(response)
@@ -147,8 +167,9 @@ export default function useDetailModal({
     } catch (error) {
       if (openIdRef.current === id) {
         setDetailError(error.message || 'Delete failed.')
-        setDetailSaving(false)
       }
+    } finally {
+      unlock(id)
     }
   }
 
