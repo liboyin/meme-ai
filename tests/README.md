@@ -4,7 +4,7 @@ This file owns the conventions for the tests of this project. [WORKFLOW.md](../W
 
 ## Layout
 
-- Backend tests live in `backend/tests/`. `test_units.py` tests modules directly, `test_api.py` tests the HTTP API, `test_export.py` tests the export command, and `test_prepare_uat.py` tests `scripts/prepare-uat.sh`.
+- Backend tests live in `backend/tests/`. `test_units.py` tests modules directly, `test_api.py` tests the HTTP API, `test_export.py` tests the export command, `test_prepare_uat.py` tests `scripts/prepare-uat.sh`, and `test_readme.py` runs the backup and restore commands of README.
 - Frontend tests live in `frontend/tests/`, with one file for the app, the components, the hooks, and the entry point.
 - This directory holds only this file, because the shared workflow links to it here.
 - Test functions follow the order of the functions in the source file.
