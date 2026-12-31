@@ -36,7 +36,7 @@ beforeEach(() => {
 
 afterEach(() => {
   cleanup()
-  vi.clearAllMocks()
+  vi.restoreAllMocks()
   vi.useRealTimers()
 })
 
@@ -818,12 +818,6 @@ describe('useUpload', () => {
 })
 
 describe('useDetailModal', () => {
-  beforeEach(() => {
-    // The usePendingPolling describe leaves a vi.spyOn(window, 'setInterval') spy not fully restored by vi.clearAllMocks(); restore it here so waitFor works.
-    vi.restoreAllMocks()
-    vi.useRealTimers()
-  })
-
   it('openDetail sets detailId and triggers a detail fetch from the API', async () => {
     global.fetch.mockResolvedValueOnce(makeResponse({ id: 1, filename: 'cat.png', description: 'a cat' }))
 

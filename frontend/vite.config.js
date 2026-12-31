@@ -13,6 +13,9 @@ export default defineConfig({
   },
   test: {
     environment: 'jsdom',
+    sequence: {
+      shuffle: true
+    },
     coverage: {
       provider: 'v8',
       reporter: ['text', 'html'],
