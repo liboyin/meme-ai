@@ -13,6 +13,7 @@ Meme Organiser is a local-first meme library built with FastAPI, React, Vite, an
 
 - Python 3.15+
 - Node.js 26+
+- GNU `make`, to run all checks with `scripts/run-gates.sh`
 - [`uv`](https://docs.astral.sh/uv/getting-started/installation/)
 
 ## Setup

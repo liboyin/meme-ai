@@ -33,10 +33,11 @@ Development happens in the dev container that `.devcontainer/` defines. If an ag
 
 ## Gates
 
-`scripts/run-gates.sh` differs from the default script in two ways:
+`scripts/run-gates.sh` differs from the default script in three ways:
 
 - It runs the Python gates through `uv run --locked --group dev`, because uv installs no development tools by default ([D5](DESIGN.md#d5)).
 - It adds the frontend's lint, coverage and build.
+- It runs the gates after Ruff at the same time through GNU `make`, which prints the output of each gate in one piece.
 
 The coverage threshold is the default 90% in both languages.
 
