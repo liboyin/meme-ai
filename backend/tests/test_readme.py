@@ -1,6 +1,7 @@
 """Tests of the backup and restore commands in README.md, which the user copies into a shell."""
 
 import hashlib
+import json
 import os
 import re
 import shutil
@@ -83,18 +84,23 @@ def read_files(folder):
 
 @pytest.fixture
 def host(tmp_path):
-    """Return a test-owned host with a stand-in for Docker, and a function that runs a block there."""
+    """Return a test-owned host with a stand-in for Docker, and a function that runs a block there.
+
+    The host has only the tools that README may rely on, so a block that needs another one, such as Python, fails.
+    """
     paths = SimpleNamespace(**{name: tmp_path / name for name in ("home", "work", "volume", "container_tmp")})
     for path in vars(paths).values():
         path.mkdir()
     write_script(tmp_path / "bin" / "docker", DOCKER)
+    for tool in ("cp", "mkdir", "mv", "tar"):
+        (tmp_path / "bin" / tool).symlink_to(shutil.which(tool))
     container_bin = tmp_path / "container_bin"
     log = tmp_path / "docker.log"
     log.touch()
 
     def run(block, *, failing_command=""):
         env = {
-            "PATH": f"{tmp_path / 'bin'}:{os.environ['PATH']}",
+            "PATH": str(tmp_path / "bin"),
             "HOME": str(paths.home),
             "DOCKER_LOG": str(log),
             "FAILING_COMMAND": failing_command,
@@ -105,7 +111,7 @@ def host(tmp_path):
             "CONTAINER_PYTHONPATH": str(ROOT),
         }
         return subprocess.run(
-            ["bash", "-c", block],
+            [shutil.which("bash"), "-c", block],
             check=False,
             cwd=paths.work,
             env=env,
@@ -158,6 +164,8 @@ def test_docker_backup_holds_the_library(host, images):
     files = read_files(host.work / "meme-backup")
     assert files.keys() == {*images, "memes.db", "metadata.json"}
     assert {path: files[path] for path in images} == images
+    exported = {entry["image"]: entry["sha256"] for entry in json.loads(files["metadata.json"])["memes"]}
+    assert exported == {path: hashlib.sha256(data).hexdigest() for path, data in images.items()}
     with closing(sqlite3.connect(host.work / "meme-backup" / "memes.db")) as db:
         assert [row[0] for row in db.execute("SELECT image_data FROM memes ORDER BY id")] == list(images.values())
     assert list(host.container_tmp.iterdir()) == []
