@@ -94,80 +94,31 @@ Then open `http://localhost` (port 80). Notes:
 
 ## Back Up And Restore
 
-The database holds the only copy of your images. This command exports the library that `DB_PATH` names to a new folder, while the app keeps running:
+The database holds the only copy of your images. This script backs up the library to a new folder, while the app keeps running:
 
 ```bash
-uv run python -m backend.app.export ~/meme-backup
+scripts/backup.sh ~/meme-backup            # the local app
+scripts/backup.sh --docker ~/meme-backup   # the Docker Compose deployment
 ```
 
 The folder holds these parts:
 
 - `images/`: every original image, named after its ID.
-- `metadata.json`: the metadata of every meme, with its image file and its `sha256`. The export writes this file last, so a folder without it is incomplete.
+- `metadata.json`: the metadata of every meme, with its image file and its `sha256`. The script writes this file last, so a folder without it is incomplete.
 - `memes.db`: a snapshot of the database, from which you restore.
 
-To restore, stop the backend and the worker, and put the snapshot in place of the database. Set `db` to the database that the app uses, which is the value of `DB_PATH` in the environment or in `.env`. The default is `memes.db`:
+To restore the local app, stop the backend and the worker first. With `--docker`, the script stops them itself, and it starts them again if the restore succeeds:
 
 ```bash
-(
-  set -e
-  db=memes.db
-  mkdir replaced
-  for file in "$db" "$db-wal" "$db-shm"; do
-    if [ -e "$file" ]; then mv "$file" replaced/; fi
-  done
-  cp ~/meme-backup/memes.db "$db"
-)
+scripts/restore.sh ~/meme-backup            # the local app
+scripts/restore.sh --docker ~/meme-backup   # the Docker Compose deployment
 ```
 
-The steps move the current database to `replaced/`, if there is one. SQLite keeps recent changes in the `-wal` and `-shm` files. They move too, because SQLite could otherwise apply old changes to the restored file and damage it. Delete `replaced/` once the app shows your library again. If `replaced/` exists before you start, the steps stop and change nothing.
+The script moves the current database to the folder `replaced/` beside it, and then puts the snapshot in its place. If the snapshot is missing or incomplete, or if `replaced/` already exists, the script leaves the database as it is. The Docker services can then stay stopped, and `docker compose up -d` starts them.
 
-With Docker Compose, export inside the container and stream the result into a new folder:
+Once the app shows your library again, delete `replaced/`. With Docker Compose, run `docker compose exec backend rm -r /data/replaced`.
 
-```bash
-(
-  set -e -o pipefail
-  mkdir meme-backup
-  docker compose exec -T backend sh -ec '
-    temporary=$(mktemp -d)
-    trap "rm -r $temporary" EXIT
-    python -m backend.app.export "$temporary/export" >&2
-    mv "$temporary/export/metadata.json" "$temporary/export/metadata.json.partial"
-    tar -C "$temporary/export" -cf - images memes.db metadata.json.partial
-  ' | tar -C meme-backup -xf -
-  mv meme-backup/metadata.json.partial meme-backup/metadata.json
-)
-```
-
-`metadata.json` gets its name only after the whole transfer succeeds, so a folder without it is incomplete here too. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
-
-To restore into the volume, stream the snapshot into a container, which may lack the permission to read your files. The steps move the current database only after the whole snapshot has arrived, and the services start only if the restore succeeds:
-
-```bash
-(
-  set -e
-  docker compose stop backend worker
-  docker compose run --rm --no-deps -T backend sh -ec '
-    db=/data/memes.db
-    temporary=$(mktemp -d /data/restore.XXXXXX)
-    trap "rm -r $temporary" EXIT
-    cat > "$temporary/memes.db"
-    python -c "import os, sqlite3
-db = sqlite3.connect(\"$temporary/memes.db\")
-db.execute(\"SELECT id FROM memes\")
-[page_size] = db.execute(\"PRAGMA page_size\").fetchone()
-assert os.path.getsize(\"$temporary/memes.db\") % page_size == 0, \"The snapshot is cut.\""
-    mkdir /data/replaced
-    for file in "$db" "$db-wal" "$db-shm"; do
-      if [ -e "$file" ]; then mv "$file" /data/replaced/; fi
-    done
-    mv "$temporary/memes.db" "$db"
-  ' < meme-backup/memes.db
-  docker compose up -d
-)
-```
-
-Once the app shows your library again, delete the old files with `docker compose exec backend rm -r /data/replaced`.
+Without `--docker`, both scripts use the database that `DB_PATH` names in the environment or in `.env`.
 
 ## Tests And Linting
 
