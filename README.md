@@ -91,6 +91,47 @@ Then open `http://localhost` (port 80). Notes:
 - nginx allows uploads up to 250 MB (`client_max_body_size`) to cover a full 100-file × 2 MB batch. The browser talks to the same origin, so no CORS is involved in this deployment.
 - All services use `restart: unless-stopped`, and the worker and frontend wait for the backend's healthcheck, so a crashed worker is restarted automatically.
 
+## Back Up And Restore
+
+The database holds the only copy of your images. This command exports the library that `DB_PATH` names to a new folder, while the app keeps running:
+
+```bash
+uv run python -m backend.app.export ~/meme-backup
+```
+
+The folder holds these parts:
+
+- `images/`: every original image, named after its ID.
+- `metadata.json`: the metadata of every meme, with its image file and its `sha256`. The export writes this file last, so a folder without it is incomplete.
+- `memes.db`: a snapshot of the database, from which you restore.
+
+To restore, stop the backend and the worker, and replace the database with the snapshot:
+
+```bash
+mkdir replaced
+mv memes.db* replaced/
+cp ~/meme-backup/memes.db memes.db
+```
+
+Move `memes.db-wal` and `memes.db-shm` away together with `memes.db`, as the pattern above does. SQLite could otherwise apply old changes to the restored file and damage it. Delete `replaced/` once the app shows your library again.
+
+With Docker Compose, export inside the container and copy the folder out:
+
+```bash
+docker compose exec backend python -m backend.app.export /tmp/meme-backup
+docker compose cp backend:/tmp/meme-backup ./meme-backup
+docker compose exec backend rm -r /tmp/meme-backup
+```
+
+To restore into the volume, run the same steps in a container:
+
+```bash
+docker compose stop backend worker
+docker compose run --rm --no-deps -v "$PWD/meme-backup/memes.db:/snapshot.db:ro" backend \
+  sh -c 'mkdir /data/replaced && mv /data/memes.db* /data/replaced/ && cp /snapshot.db /data/memes.db'
+docker compose start backend worker
+```
+
 ## Tests And Linting
 
 One command runs every check, and CI runs the same command:

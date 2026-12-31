@@ -4,7 +4,7 @@ This file holds the recommended order, the constraints that several tasks share,
 
 ## Recommended order
 
-T4 comes first, because it protects the only copy of the user's memes. T12, T15, and T16 follow for upload, frontend, and AI-search reliability. T19, T5, and T17 are low-priority improvements, and T17 needs a benchmark before deciding whether to adopt it. T6 and T7 wait for their triggers, though editing `frontend/tests/hooks.test.jsx` in T15 will fire T6's trigger.
+T12, T15, and T16 come first, for upload, frontend, and AI-search reliability. T19, T5, and T17 are low-priority improvements, and T17 needs a benchmark before deciding whether to adopt it. T6 and T7 wait for their triggers, though editing `frontend/tests/hooks.test.jsx` in T15 will fire T6's trigger.
 
 ## Shared constraints
 
@@ -12,7 +12,6 @@ None.
 
 ## Open tasks
 
-- [T4](open/T4.md) — High. Export and backup of the library.
 - [T5](open/T5.md) — Low. Keep the keyboard focus in the detail modal.
 - [T6](open/T6.md) — Low, deferred. Merge redundant test permutations.
 - [T7](open/T7.md) — Low, deferred. Semantic search with local embeddings.

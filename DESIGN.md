@@ -17,7 +17,7 @@ Meme Organiser helps one person with thousands of memes find the right one for a
 
 ## 2. Architecture
 
-- `backend/` contains the FastAPI app, the SQLite repository, database initialisation, image validation, perceptual hashing, the client for OpenAI-compatible LLMs, and a standalone analysis worker.
+- `backend/` contains the FastAPI app, the SQLite repository, database initialisation, image validation, perceptual hashing, the client for OpenAI-compatible LLMs, a standalone analysis worker, and a command that exports the library.
 - `frontend/` contains the React app, built with Vite, for upload, browsing, sorting, metadata editing, fuzzy search, and AI search.
 - Runtime configuration comes from environment variables or `.env`. `DB_PATH` selects the SQLite database, and the `OPENAI_*` variables configure the LLM provider.
 - In development, the Vite server proxies `/api/` to FastAPI. In the Docker Compose deployment, nginx serves the built frontend and proxies the same paths.
@@ -57,3 +57,5 @@ README.md recorded D1 to D6 before this file existed.
 <a id="d8"></a>**D8: the dev container installs the agent CLIs, and volumes keep their state.** On 30 December 2026, the user asked for Claude Code, Codex, and Antigravity CLI ([T3](tasks/closed/T3.md)). The volume `meme-ai_dev_persist` also keeps the login of the GitHub CLI, and `meme-ai_dev_gemini` keeps the state of Antigravity CLI.
 
 <a id="d9"></a>**D9: the dev container uses a forwarded SSH agent.** On 30 December 2026, the user chose this over the mount of `~/.ssh` ([T3](tasks/closed/T3.md)). The key files stay on the host. While the editor is connected, a process in the container can still sign with the key. The image holds the host keys of GitHub, because the mount had also supplied `known_hosts`.
+
+<a id="d10"></a>**D10: a backup is a folder with the images, one metadata file, and a database snapshot.** On 31 December 2026, the user chose this over an import command ([T4](tasks/closed/T4.md)). The snapshot restores the whole library by a file copy, so no import code is needed, at the cost of about twice the disk space. The images and `metadata.json` stay readable without the app. `metadata.json` is written last, so its presence marks a complete export.

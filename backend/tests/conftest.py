@@ -89,8 +89,8 @@ def load_test_modules(monkeypatch, tmp_path):
 
     Returns:
         A callable ``(*, api_key="test-key") -> SimpleNamespace`` with attributes
-        ``analysis``, ``config``, ``database``, ``init_db``, ``llm``, ``main``,
-        ``repository``, ``worker``.
+        ``analysis``, ``config``, ``database``, ``export``, ``init_db``, ``llm``,
+        ``main``, ``repository``, ``worker``.
     """
 
     def _load(*, api_key="test-key"):
@@ -103,6 +103,7 @@ def load_test_modules(monkeypatch, tmp_path):
             analysis,
             config,
             database,
+            export,
             init_db,
             llm,
             main,
@@ -124,6 +125,7 @@ def load_test_modules(monkeypatch, tmp_path):
         return SimpleNamespace(
             config=config,
             database=database,
+            export=export,
             init_db=init_db,
             llm=llm,
             main=main,
