@@ -124,16 +124,22 @@ The steps move the current database to `replaced/`, if there is one. SQLite keep
 With Docker Compose, export inside the container and stream the result into a new folder:
 
 ```bash
-mkdir meme-backup &&
+(
+  set -e -o pipefail
+  mkdir meme-backup
   docker compose exec -T backend sh -ec '
     temporary=$(mktemp -d)
     trap "rm -r $temporary" EXIT
     python -m backend.app.export "$temporary/export" >&2
-    tar -C "$temporary/export" -cf - images memes.db metadata.json
+    mv "$temporary/export/metadata.json" "$temporary/export/metadata.json.partial"
+    tar -C "$temporary/export" -cf - .
   ' | tar -C meme-backup -xf -
+  sync
+  mv meme-backup/metadata.json.partial meme-backup/metadata.json
+)
 ```
 
-The stream holds `metadata.json` last, so a folder without it is incomplete here too. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
+`metadata.json` gets its name only after the whole transfer succeeds, so a folder without it is incomplete here too. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
 
 To restore into the volume, run the same steps in a container. The services start only if the restore succeeds:
 
