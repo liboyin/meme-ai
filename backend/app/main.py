@@ -16,7 +16,13 @@ from PIL import Image
 from .config import get_settings
 from .database import SessionLocal
 from .init_db import init_db
-from .llm import LLM_UNAVAILABLE_MESSAGE, LLMUnavailableError, close_client, llm_rank
+from .llm import (
+    LLM_UNAVAILABLE_MESSAGE,
+    LLMRankingError,
+    LLMUnavailableError,
+    close_client,
+    llm_rank,
+)
 from .models import parse_tags
 from .repository import DuplicateMemeError, MemeRepository, SortBy, SortOrder
 from .schemas import (
@@ -383,3 +389,17 @@ async def ai_search(body: LlmSearchRequest, db: Connection = Depends(get_db)) ->
 async def llm_unavailable_handler(_request: object, _exc: LLMUnavailableError) -> JSONResponse:
     """Handle LLMUnavailableError globally by returning a 503 response."""
     return llm_unavailable_response()
+
+
+@app.exception_handler(LLMRankingError)
+async def llm_ranking_failed_handler(_request: object, _exc: LLMRankingError) -> JSONResponse:
+    """Return a 502 response for a failed AI search, so that it does not look like a search without matches."""
+    return JSONResponse(
+        status_code=502,
+        content={
+            "error": {
+                "code": "llm_failed",
+                "message": "The LLM provider returned no usable ranking. Try again later.",
+            }
+        },
+    )

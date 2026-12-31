@@ -1085,13 +1085,17 @@ def test_update_search_fields_marks_errored_meme_as_done(load_test_modules):
     db.close()
 
 
-def test_llm_helpers_cover_validation_and_json_extraction(load_test_modules):
-    """_normalise_analysis_payload and _extract_json handle valid, partial, and invalid inputs."""
-    modules = load_test_modules(api_key="")
-    llm = modules.llm
+def test_get_client_requires_an_api_key(load_test_modules):
+    """Without a key, the LLM features must report that they are unavailable instead of calling a provider."""
+    llm = load_test_modules(api_key="").llm
 
     with pytest.raises(llm.LLMUnavailableError):
         llm._get_client()
+
+
+def test_normalise_analysis_payload_cleans_text_and_tags(load_test_modules):
+    """The LLM output is untrusted, and a repeated tag would give React two equal keys."""
+    llm = load_test_modules().llm
 
     assert llm._normalise_analysis_payload(
         {
@@ -1108,15 +1112,17 @@ def test_llm_helpers_cover_validation_and_json_extraction(load_test_modules):
         "use_cases": "reply",
         "tags": ["wow", "123"],
     }
-
     assert llm._normalise_analysis_payload({"tags": "not-a-list"})["tags"] == []
-
     with pytest.raises(ValueError):
         llm._normalise_analysis_payload("bad payload")
 
-    assert llm._extract_json('prefix {"ok": true} suffix') == {"ok": True}
-    assert llm._extract_json('noise [1, 2, 3] noise') == [1, 2, 3]
 
+def test_extract_json_finds_json_inside_text(load_test_modules):
+    """A provider without structured output often wraps its JSON in prose."""
+    llm = load_test_modules().llm
+
+    assert llm._extract_json('prefix {"ok": true} suffix') == {"ok": True}
+    assert llm._extract_json("noise [1, 2, 3] noise") == [1, 2, 3]
     with pytest.raises(ValueError):
         llm._extract_json("no structured output here")
 
@@ -1124,15 +1130,11 @@ def test_llm_helpers_cover_validation_and_json_extraction(load_test_modules):
 @pytest.mark.anyio
 async def test_get_client_caches_singleton_and_close_client_resets_it(monkeypatch, load_test_modules):
     """_get_client returns the same instance on repeated calls; close_client closes and resets it."""
-    from importlib import reload as importlib_reload
-
-    modules = load_test_modules()
+    # With a key, load_test_modules replaces _get_client. The key is set afterwards, so the real one stays.
+    modules = load_test_modules(api_key="")
+    monkeypatch.setenv("OPENAI_API_KEY", "test-key")
+    modules.config.get_settings.cache_clear()
     llm = modules.llm
-
-    # load_test_modules patches _get_client to a lambda so tests don't hit the network.
-    # Re-reload llm to restore the real implementation and reset _openai_client to None,
-    # while keeping the env vars (already set by monkeypatch) in place.
-    importlib_reload(llm)
 
     constructor_calls: list[object] = []
 
@@ -1160,8 +1162,8 @@ async def test_get_client_caches_singleton_and_close_client_resets_it(monkeypatc
 
 
 @pytest.mark.anyio
-async def test_llm_completion_fallback_and_ranking_edge_cases(monkeypatch, load_test_modules):
-    """_create_json_completion falls back to prompt-only JSON, and llm_rank skips malformed items."""
+async def test_create_json_completion_falls_back_to_prompt_only_json(monkeypatch, load_test_modules):
+    """A provider that rejects json_schema still works, because the request is repeated with instructions."""
     modules = load_test_modules()
     llm = modules.llm
 
@@ -1193,28 +1195,94 @@ async def test_llm_completion_fallback_and_ranking_edge_cases(monkeypatch, load_
     assert parsed == {"value": 42}
     assert fake_completions.calls[1]["messages"][-1]["content"] == "Return only JSON."
 
-    call_count = {"value": 0}
 
-    async def fake_completion(*, messages, **_kwargs):
-        call_count["value"] += 1
-        if call_count["value"] == 1:
-            return [
-                {"id": 1, "score": "9.5", "reason": "great match"},
-                {"score": 5, "reason": "missing id"},
-                {"id": 2, "score": "oops", "reason": "bad score"},
-            ]
-        raise RuntimeError("provider timeout")
+CANDIDATES = [{"id": idx, "filename": f"meme-{idx}.png", "tags": ["tag"]} for idx in range(1, 17)]
+
+
+def fake_ranking_replies(monkeypatch, llm, *replies):
+    """Answer the ranking request of each chunk with the next reply, or raise it if it is an exception."""
+    remaining = list(replies)
+
+    async def fake_completion(**_kwargs):
+        reply = remaining.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
 
     monkeypatch.setattr(llm, "_create_json_completion", fake_completion)
 
-    results = await llm.llm_rank(
-        "dramatic",
-        [
-            {"id": idx, "filename": f"meme-{idx}.png", "tags": ["tag"]}
-            for idx in range(1, 17)
-        ],
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("failure", [RuntimeError("provider timeout"), None, 42, {"error": "overloaded"}, []])
+async def test_llm_rank_keeps_the_other_chunks_if_one_fails(failure, monkeypatch, load_test_modules):
+    """One failed request must not cost the user the memes that the other requests ranked."""
+    llm = load_test_modules().llm
+    ranking = {"id": 16, "score": 9.5, "reason": "great match"}
+    fake_ranking_replies(monkeypatch, llm, failure, [ranking])
+
+    assert await llm.llm_rank("dramatic", CANDIDATES) == [ranking]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "failure",
+    [
+        RuntimeError("401 unauthorized"),
+        None,
+        42,
+        {"error": "overloaded"},
+        [],
+        [None],
+        [{"id": 999, "score": 9, "reason": "invented"}],
+    ],
+)
+async def test_llm_rank_raises_if_no_candidate_is_ranked(failure, monkeypatch, load_test_modules):
+    """An empty result would tell the user that no meme matches, although the provider failed."""
+    llm = load_test_modules().llm
+    fake_ranking_replies(monkeypatch, llm, failure, failure)
+
+    with pytest.raises(llm.LLMRankingError):
+        await llm.llm_rank("dramatic", CANDIDATES)
+
+
+@pytest.mark.anyio
+async def test_llm_rank_passes_on_a_missing_api_key(load_test_modules):
+    """A missing key has its own response, so it must not look like a failure of the provider."""
+    llm = load_test_modules(api_key="").llm
+
+    with pytest.raises(llm.LLMUnavailableError):
+        await llm.llm_rank("dramatic", CANDIDATES)
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize(
+    "malformed",
+    [
+        None,
+        "text",
+        ["id", "score"],
+        {"score": 5},
+        {"id": 2},
+        {"id": 2, "score": "oops"},
+        {"id": 2, "score": None},
+        {"id": float("inf"), "score": 5},
+        {"id": 2, "score": float("nan")},
+        {"id": 2, "score": float("inf")},
+        {"id": 999, "score": 10},
+    ],
+    ids=repr,
+)
+async def test_llm_rank_skips_only_the_malformed_item(malformed, monkeypatch, load_test_modules):
+    """One bad item must not discard the good rankings beside it, nor reach the order of the results."""
+    llm = load_test_modules().llm
+    fake_ranking_replies(
+        monkeypatch, llm, [{"id": 1, "score": "3"}, malformed, {"id": 3, "score": 8, "reason": " good "}]
     )
-    assert results == [{"id": 1, "score": 9.5, "reason": "great match"}]
+
+    assert await llm.llm_rank("dramatic", CANDIDATES[:3]) == [
+        {"id": 3, "score": 8.0, "reason": "good"},
+        {"id": 1, "score": 3.0, "reason": ""},
+    ]
 
 
 @pytest.mark.anyio

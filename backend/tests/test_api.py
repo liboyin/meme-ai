@@ -582,6 +582,28 @@ def test_llm_unavailable_during_ranking_returns_503(monkeypatch, load_test_modul
     assert response.json()["error"]["code"] == "llm_unavailable"
 
 
+def test_ai_search_reports_a_failed_provider_with_502(monkeypatch, load_test_modules, image_bytes):
+    """An outage must not look like a search without matches, and its message must reach the user."""
+    modules = load_test_modules(api_key="test-key")
+
+    async def outage(**_kwargs):
+        raise RuntimeError("401 with internal details")
+
+    with TestClient(modules.main.app) as client:
+        upload = client.post("/api/memes/upload", files=[("files", ("cat.png", image_bytes(), "image/png"))])
+        client.put(f"/api/memes/{upload.json()['items'][0]['id']}", json={"description": "deadpan cat"})
+        monkeypatch.setattr(modules.llm, "_create_json_completion", outage)
+        response = client.post("/api/search/llm", json={"query": "deadpan"})
+
+    assert response.status_code == 502
+    assert response.json() == {
+        "error": {
+            "code": "llm_failed",
+            "message": "The LLM provider returned no usable ranking. Try again later.",
+        }
+    }
+
+
 def test_worker_processes_memes_left_pending_before_restart(load_test_modules, image_bytes):
     """Memes left in pending state before a restart are analysed by the worker."""
     modules = load_test_modules(api_key="test-key")

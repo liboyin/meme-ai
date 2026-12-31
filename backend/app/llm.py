@@ -2,6 +2,7 @@ import asyncio
 import base64
 import json
 import logging
+import math
 from typing import Any
 
 from openai import AsyncOpenAI, BadRequestError
@@ -63,6 +64,10 @@ RANKING_SCHEMA: dict[str, object] = {
 
 class LLMUnavailableError(RuntimeError):
     """Raised when the OpenAI API key is not configured."""
+
+
+class LLMRankingError(RuntimeError):
+    """Raised when the LLM provider ranked none of the candidates of a search."""
 
 
 _openai_client: AsyncOpenAI | None = None
@@ -270,6 +275,42 @@ async def analyze_image(image_bytes: bytes, mime_type: str) -> dict:
         return _normalise_analysis_payload(data)
 
 
+def _parse_rankings(parsed: Any) -> list[dict]:
+    """Read the rankings from an LLM response, and skip each unusable item.
+
+    Args:
+        parsed: Parsed JSON from the LLM response, a list or an object that holds one under "results".
+
+    Returns:
+        Dicts with id, score, and reason.
+
+    Raises:
+        ValueError: If the response holds no list.
+    """
+    items = parsed.get("results") if isinstance(parsed, dict) else parsed
+    if not isinstance(items, list):
+        # The LLM sent bad data. No caller passed an argument of the wrong type.
+        raise ValueError("LLM ranking response held no list.")  # noqa: TRY004
+
+    rankings: list[dict] = []
+    for item in items:
+        ranking: dict[str, Any] | None
+        try:
+            ranking = {
+                "id": int(item["id"]),
+                "score": float(item["score"]),
+                "reason": str(item.get("reason", "")).strip(),
+            }
+        except (KeyError, OverflowError, TypeError, ValueError):
+            ranking = None
+        # json.loads accepts NaN and Infinity, which would break the order and the JSON of the response.
+        if ranking is None or not math.isfinite(ranking["score"]):
+            logger.warning("Skipping malformed LLM ranking item: %r", item)
+            continue
+        rankings.append(ranking)
+    return rankings
+
+
 async def _rank_chunk(query: str, chunk: list[dict]) -> list[dict]:
     """Score one chunk of candidates against the query, bounded by the shared semaphore.
 
@@ -280,6 +321,9 @@ async def _rank_chunk(query: str, chunk: list[dict]) -> list[dict]:
     Returns:
         Parsed ``{id, score, reason}`` dicts for the chunk, or an empty list when
         the request or its parsing fails.
+
+    Raises:
+        LLMUnavailableError: If OPENAI_API_KEY is not configured.
     """
     async with semaphore:
         try:
@@ -318,22 +362,10 @@ async def _rank_chunk(query: str, chunk: list[dict]) -> list[dict]:
                 ),
                 messages=messages,
             )
-            arr = parsed if isinstance(parsed, list) else parsed.get("results", [])
-            chunk_results: list[dict] = []
-            for item in arr:
-                if "id" not in item or "score" not in item:
-                    continue
-                try:
-                    chunk_results.append(
-                        {
-                            "id": int(item["id"]),
-                            "score": float(item["score"]),
-                            "reason": str(item.get("reason", "")).strip(),
-                        }
-                    )
-                except (TypeError, ValueError):
-                    logger.warning("Skipping malformed LLM ranking item: %r", item)
-            return chunk_results
+            return _parse_rankings(parsed)
+        # A missing API key affects every chunk, and the API reports it with its own response.
+        except LLMUnavailableError:
+            raise
         # Any failure costs only this chunk, so the search still returns the other chunks.
         except Exception as exc:  # noqa: BLE001
             logger.warning("LLM rank batch failed: %s", exc)
@@ -349,10 +381,14 @@ async def llm_rank(query: str, candidates: list[dict]) -> list[dict]:
 
     Args:
         query: The user's search query.
-        candidates: List of meme metadata dicts from FTS search.
+        candidates: List of meme metadata dicts from FTS search, which must not be empty.
 
     Returns:
-        Candidates sorted by descending relevance score, each id appearing once.
+        Rankings of candidates, sorted by descending relevance score, each id appearing once.
+
+    Raises:
+        LLMUnavailableError: If OPENAI_API_KEY is not configured.
+        LLMRankingError: If the provider ranked no candidate, because each chunk failed or held no usable item.
     """
     chunks = [candidates[idx : idx + 15] for idx in range(0, len(candidates), 15)]
     chunk_results = await asyncio.gather(*(_rank_chunk(query, chunk) for chunk in chunks))
@@ -360,9 +396,14 @@ async def llm_rank(query: str, candidates: list[dict]) -> list[dict]:
     # Dedupe by id keeping the best score. The prompt asks the model to return
     # each candidate once, but a repeated id would otherwise surface the same
     # meme twice (and collide on React keys) in AI search results.
+    candidate_ids = {candidate["id"] for candidate in candidates}
     best_by_id: dict[int, dict] = {}
     for item in (item for chunk in chunk_results for item in chunk):
+        if item["id"] not in candidate_ids:
+            continue
         existing = best_by_id.get(item["id"])
         if existing is None or item["score"] > existing["score"]:
             best_by_id[item["id"]] = item
+    if not best_by_id:
+        raise LLMRankingError
     return sorted(best_by_id.values(), key=lambda x: x["score"], reverse=True)

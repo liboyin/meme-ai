@@ -200,6 +200,7 @@ AI search first gathers a fuzzy shortlist, then asks the configured multimodal L
 ## Notes
 
 - If `OPENAI_API_KEY` is missing, the backend still starts, uploads still work, and LLM-dependent features return a `503` response with the required `llm_unavailable` body.
+- If the LLM provider fails for a whole AI search, the search shows an error (HTTP 502 with the code `llm_failed`). The log of the backend names the cause.
 - Image fixtures under `assets/` cover valid uploads and validation failures for quick manual testing.
 
 ## License

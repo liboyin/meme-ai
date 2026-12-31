@@ -14,6 +14,7 @@ Meme Organiser helps one person with thousands of memes find the right one for a
 - **Search.** Fuzzy search is fast and local. AI search re-ranks the fuzzy results for a query in natural language.
 - **Metadata.** An LLM describes each meme. The user can edit every searchable field, and the user's edit wins over the LLM.
 - **Without an API key,** upload, browsing, editing, and fuzzy search still work. A feature that needs the LLM returns HTTP 503 with the code `llm_unavailable`.
+- **If the LLM provider fails** for the whole of an AI search, the response is HTTP 502 with the code `llm_failed`. If it fails for a part, the search returns the memes that it ranked.
 
 ## 2. Architecture
 
@@ -59,3 +60,5 @@ README.md recorded D1 to D6 before this file existed.
 <a id="d9"></a>**D9: the dev container uses a forwarded SSH agent.** On 30 December 2026, the user chose this over the mount of `~/.ssh` ([T3](tasks/closed/T3.md)). The key files stay on the host. While the editor is connected, a process in the container can still sign with the key. The image holds the host keys of GitHub, because the mount had also supplied `known_hosts`.
 
 <a id="d10"></a>**D10: a backup is a folder with the images, one metadata file, and a database snapshot.** On 31 December 2026, the user chose this over an import command ([T4](tasks/closed/T4.md)). The snapshot restores the whole library by a file copy, so no import code is needed, at the cost of about twice the disk space. The images and `metadata.json` stay readable without the app. `metadata.json` is written last, so its presence marks a complete export.
+
+<a id="d11"></a>**D11: a failed AI search is an error, not an empty result.** On 31 December 2026, the user chose HTTP 502 with the code `llm_failed` for a search in which the LLM provider gives no usable ranking ([T16](tasks/closed/T16.md)). An empty result had told the user that no meme matches. The status 503 stays reserved for a missing API key.
