@@ -1,125 +1,67 @@
 # UAT Environment Setup — Meme Organiser
 
-Steps required the **first time** UAT is run inside the devcontainer (before executing any scenario in `UAT_PLAN.md`).
+Prepare the dev container with these steps before you run a scenario of [UAT_PLAN.md](UAT_PLAN.md).
 
----
+The scenarios delete memes. The backend and the worker MUST therefore use a disposable database, never the `memes.db` in the project root.
 
-## 1. Verify services are running
+## 1. Install Chromium
 
-```bash
-# Backend
-curl -s "http://localhost:8000/api/memes?page=1&page_size=1"
-# Expected: {"items":[],"total":0,"page":1,"page_size":1}
-
-# Frontend
-curl -s -o /dev/null -w "%{http_code}" http://localhost:5173
-# Expected: 200
-```
-
-If either is down, start them per the project README before continuing.
-
----
-
-## 2. Activate the Python virtual environment
-
-Backend scripts (e.g. the DB-clean helper in step 5) must run inside the venv:
-
-```bash
-source /workspaces/meme-ai/.venv/bin/activate
-```
-
----
-
-## 3. Install the Playwright Chromium browser
-
-The `@playwright/mcp` server is pre-installed but ships without a browser binary.
-Run once to download Chromium (~107 MB):
+Do this step once for each container. `@playwright/mcp` ships without a browser:
 
 ```bash
 npx playwright install chromium --with-deps
 ```
 
----
+## 2. Start the services
 
-## 4. Symlink Chromium as "chrome"
+Choose a disposable database. Its file name must match `meme_uat*.db`. Use the same `DB_PATH` value for the backend, the worker, and the script in step 3.
 
-The MCP server defaults to the `chrome` distribution and looks for it at
-`/opt/google/chrome/chrome`. Only Chromium is available in the container, so
-create a symlink:
+Lane B needs no API key. Lane A calls the real LLM provider, which costs money and needs the user's authorization. For Lane B, set `OPENAI_API_KEY` to an empty value, as below. For Lane A, leave out `OPENAI_API_KEY=`, so that both processes use the key of the container.
 
-```bash
-sudo mkdir -p /opt/google/chrome
-sudo ln -sf \
-  ~/.cache/ms-playwright/chromium-1217/chrome-linux/chrome \
-  /opt/google/chrome/chrome
-```
-
-> **Note:** The Chromium version number (`chromium-1217`) may change when
-> `npx playwright install chromium` downloads a newer release. Adjust the path
-> if the symlink breaks after a Playwright upgrade.
-
----
-
-## 5. Clean database state
-
-Before the first scenario, ensure the DB is empty:
+Start each command in its own terminal, from the root of the repository:
 
 ```bash
-# Count existing memes
-curl -s "http://localhost:8000/api/memes?page=1&page_size=1" | python3 -c "import sys,json; d=json.load(sys.stdin); print('total:', d['total'])"
+# Backend
+OPENAI_API_KEY= DB_PATH=/tmp/meme_uat.db uv run uvicorn backend.main:app
 
-# If total > 0, delete all existing memes:
-python3 - <<'EOF'
-import urllib.request, json
+# Worker, without which every analysis stays pending
+OPENAI_API_KEY= DB_PATH=/tmp/meme_uat.db uv run python -m backend.app.worker
 
-base = "http://localhost:8000/api"
-while True:
-    with urllib.request.urlopen(f"{base}/memes?page=1&page_size=40") as r:
-        d = json.load(r)
-    if not d["items"]:
-        break
-    for item in d["items"]:
-        req = urllib.request.Request(f"{base}/memes/{item['id']}", method="DELETE")
-        urllib.request.urlopen(req)
-        print(f"Deleted meme {item['id']}")
-print("DB cleared.")
-EOF
+# Frontend
+npm --prefix frontend run dev
 ```
 
----
+If one of the ports is in use, stop and ask the user. That process can be the user's own app with the real library.
 
-## 6. Determine the test lane
+## 3. Check the stack and empty the database
 
 ```bash
-env | grep OPENAI_API_KEY && echo "Lane A — full suite" || echo "Lane B — LU scenarios only, skip AI/analysis-done"
+DB_PATH=/tmp/meme_uat.db scripts/prepare-uat.sh
 ```
+
+The script does the following:
+
+1. It refuses a database that is not disposable.
+2. It checks the worker, Chromium, the backend, and the frontend. It also checks that the backend and the frontend use the database in `DB_PATH`.
+3. It deletes every meme from that database.
+4. It prints the lane, and the command that links Chromium for the Playwright MCP server if the link is missing.
+
+If the script fails, fix the part that its message names, and run it again. Do not delete memes by hand.
+
+If the services listen elsewhere, set `UAT_BACKEND_URL` and `UAT_FRONTEND_URL`. Their defaults are `http://localhost:8000` and `http://localhost:5173`.
 
 | Lane | Scenarios skipped |
 |------|------------------|
 | A (key present) | none |
 | B (key absent) | AI-01…AI-03, AN-01, AN-03, DM-01, FS-01, FS-04, FS-05 |
 
----
+## 4. Smoke test
 
-## 7. Quick smoke test
+Navigate the Playwright browser to `http://localhost:5173`, and take a snapshot. The heading "Your meme vault is empty" is visible.
 
-With everything above done, confirm the browser works:
+## Checklist
 
-```
-# In a Claude Code session with Playwright MCP configured:
-# Navigate to http://localhost:5173 and take a snapshot.
-# Expected: heading "Your meme vault is empty" is visible.
-```
-
----
-
-## Checklist summary
-
-- [ ] Backend returns 200 on `/api/memes`
-- [ ] Frontend returns 200 on port 5173
-- [ ] Python venv activated
-- [ ] `npx playwright install chromium --with-deps` completed
-- [ ] `/opt/google/chrome/chrome` symlink created
-- [ ] `assets/` fixtures verified (8 files — see §3 of `UAT_PLAN.md`)
-- [ ] Lane determined (A or B)
-- [ ] DB empty (or cleaned)
+- [ ] Chromium installed, and linked if the script asks for it
+- [ ] Backend, worker, and frontend running, with one disposable `DB_PATH`
+- [ ] `scripts/prepare-uat.sh` succeeded and printed the lane
+- [ ] `assets/` fixtures verified (8 files, see §3 of `UAT_PLAN.md`)

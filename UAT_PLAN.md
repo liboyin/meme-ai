@@ -36,11 +36,9 @@ Verify before any scenario runs. If any fails, abort and report the setup gap.
 
 1. **Backend reachable:** `GET http://localhost:8000/api/memes?page=1&page_size=1` returns `200`.
 2. **Frontend reachable:** `GET http://localhost:5173` returns HTML containing the Vite entrypoint.
-3. **Clean DB state for the run** — choose one:
-   - *Preferred:* point the backend at a throwaway `DB_PATH` via env (e.g. `meme_uat.db`) and delete it before each full run.
-   - *Acceptable:* at start of run, enumerate `GET /api/memes` and `DELETE /api/memes/{id}` for every existing meme.
-4. **API-key awareness:** record whether `OPENAI_API_KEY` is set. Split the suite into two lanes:
-   - **Lane A (key present):** run everything including AI-search and analysis-completion scenarios.
+3. **Clean, disposable database:** the scenarios delete memes, so the backend and the worker MUST use a disposable `DB_PATH`, such as `/tmp/meme_uat.db`. Run `scripts/prepare-uat.sh`, which checks this and then empties that database. Never empty a database by any other means, because `memes.db` holds the only copy of the user's memes.
+4. **API-key awareness:** record the lane that `scripts/prepare-uat.sh` prints. Never print the key or the environment. Split the suite into two lanes:
+   - **Lane A (key present):** run everything including AI-search and analysis-completion scenarios. This calls the real LLM provider and costs money, so it needs the user's authorization.
    - **Lane B (key absent):** run only the `llm_unavailable` scenarios (§6.2). Skip scenarios that require `analysis_status === "done"`.
 5. **Fixtures available:** all 8 files listed in §3 exist under `assets/`.
 
@@ -57,7 +55,7 @@ All fixtures live under `assets/` in the repository root. No generation step is 
 | `valid_large.jpg` | 809 KB | Third distinct happy-path upload |
 | `valid_webp.webp` | 143 KB | WEBP acceptance |
 | `too_big.png` | 2.4 MB | 413 path (exceeds 2 MB limit) |
-| `animated.gif` | 1.5 MB | 415 path (animated rejection) |
+| `animated.gif` | 1.5 MB | 415 path (unsupported file type) |
 | `svg_disguised.png` | 114 B | MIME-vs-bytes mismatch rejection (SVG content, `.png` extension) |
 | `duplicate.jpeg` | 21 KB | 409 duplicate-SHA path (byte-identical to `valid_small.jpeg`) |
 
@@ -76,7 +74,7 @@ can reference failures unambiguously. Numbering gaps are intentional.
 1. Open `/`.
 2. Drop `assets/valid_small.jpeg` onto the `.dropzone` element.
 3. Observe progress bar (`.progressMeter > div` width transitioning 0→100).
-4. Wait for success message matching `/\d+ memes uploaded/i`.
+4. Wait for success message matching `/\d+ memes? uploaded/i`.
 
 **Assert:**
 - `POST /api/memes/upload` request fired with `multipart/form-data`, status `200`.
@@ -91,10 +89,12 @@ can reference failures unambiguously. Numbering gaps are intentional.
 
 #### UP-03 — Mixed valid + invalid batch
 **Steps:** Upload `assets/valid_small.jpeg`, `assets/animated.gif`, `assets/valid_webp.webp` in one batch.
-**Assert:** Response `200`; `items` contains two `created` and one `error` whose
-`error` message matches `/Animated/i`. Two new cards appear; an error line with
-the animated-file message is rendered in the upload error block
-(`.errorText`). Library size increments by 2.
+
+**Assert:**
+- The status is `200`, and `items` contains two `created` and one `error`.
+- The `error` message is `Unsupported file type: animated.gif`, because GIF is not an accepted type.
+- Two new cards appear, and the upload error block (`.errorText`) renders that message.
+- Library size increments by 2.
 
 #### UP-04 — Oversized file rejected
 **Steps:** Upload `assets/too_big.png` alone.
@@ -124,8 +124,10 @@ distinct times before completion.
 
 #### GA-01 — Empty state
 **Pre:** DB cleaned.
-**Assert:** Heading "Your meme vault is empty" visible; no grid cards rendered;
-sort dropdown disabled or hidden with no items; sidebar stats read 0 total.
+
+**Assert:**
+- The heading "Your meme vault is empty" is visible, and no grid cards are rendered.
+- The sort dropdown stays visible, and the sidebar stats read 0 total.
 
 #### GA-02 — Default sort is newest-first
 **Pre:** Upload three memes with staggered timestamps (use controlled sleeps
@@ -136,7 +138,9 @@ between upload requests or rely on monotonic upload order).
 #### GA-03 — Sort switch resets to page 1
 **Pre:** Upload 12 memes, then page to page 2 (if applicable) or verify the
 request; change page size to reproduce if needed.
-**Steps:** On a non-first page, change sort dropdown to "Filename (A–Z)".
+
+**Steps:** On a non-first page, change sort dropdown to "Filename".
+
 **Assert:** Request fires with `sort_by=filename&sort_order=asc&page=1`.
 
 #### GA-04 — Pagination controls
@@ -179,8 +183,9 @@ support exists (nice-to-have).
 **Steps:** Edit all five fields (description, why_funny, references,
 use_cases, tags = `"a, b, a, , c "`).
 **Assert:**
-- `PUT /api/memes/{id}` with normalised body: `tags === ["a","b","c"]`.
-- Response 200; modal switches back to view mode with updated values.
+- `PUT /api/memes/{id}` with trimmed tags and no empty ones: `tags === ["a","b","a","c"]`.
+- The response removes the duplicate: `tags === ["a","b","c"]`.
+- The status is 200, and the modal switches back to view mode with updated values.
 - Grid card reflects new description preview and first four tags.
 
 #### DM-06 — Save failure preserves draft
@@ -277,19 +282,17 @@ late AI responses for the previous query do not overwrite the new results.
 during polling; disappears when count hits 0. Screenshot recommended.
 
 #### AN-03 — Resume on restart (Lane A, advanced)
-**Pre:** Upload 5 memes, immediately stop backend while several are still pending.
-**Steps:** Restart backend; reload frontend.
-**Assert:** Pending polling resumes; remaining memes eventually reach `done`.
-(If restarting the backend is out of scope for the agent, mark AN-03 as a
-manual-only test and skip.)
+- **Pre:** Upload 5 memes, then immediately stop the worker while several are still pending.
+- **Steps:** Restart the worker with the same `DB_PATH` and with `--stale-lock-seconds 5`, and reload the frontend. Without that option, a meme that the stopped worker had claimed can wait for 15 minutes.
+- **Assert:** Pending polling resumes, and the remaining memes eventually reach `done`.
+- If restarting the worker is out of scope for the agent, mark AN-03 as a manual-only test and skip it.
 
 ### 4.7 LLM Unavailable (LU) — Lane B, or toggle key for the test
 
 #### LU-01 — Upload still succeeds, analysis errors
-**Pre:** Backend started with `OPENAI_API_KEY` unset.
-**Steps:** Upload `assets/valid_small.jpeg`.
-**Assert:** Meme is created; its `analysis_status` becomes `error` (not
-`pending` indefinitely); `analysis_error` references unavailable LLM.
+- **Pre:** Start the backend and the worker without an API key.
+- **Steps:** Upload `assets/valid_small.jpeg`.
+- **Assert:** The meme is created. The worker then sets its `analysis_status` to `error`, so it does not stay `pending`. Its `analysis_error` references the unavailable LLM.
 
 #### LU-02 — AI-search returns 503 with structured body
 **Steps:** Enter a query; click AI-search.
