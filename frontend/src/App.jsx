@@ -65,9 +65,11 @@ export default function App() {
     detailId,
     detail,
     detailLoading,
+    detailLoadFailed,
     detailSaving,
     detailError,
     openDetail,
+    retryLoad,
     closeDetail,
     saveMemeDetails,
     deleteMeme
@@ -146,9 +148,11 @@ export default function App() {
         detailId={detailId}
         detail={detail}
         detailLoading={detailLoading}
+        detailLoadFailed={detailLoadFailed}
         detailSaving={detailSaving}
         detailError={detailError}
         onClose={closeDetail}
+        onRetryLoad={retryLoad}
         onSave={saveMemeDetails}
         onDelete={deleteMeme}
       />

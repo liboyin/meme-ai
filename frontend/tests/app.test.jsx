@@ -336,6 +336,33 @@ describe('App', () => {
     expect(await screen.findByText('Delete blocked.')).toBeTruthy()
   })
 
+  it('blocks an edit after a failed load until a retry has loaded the details', async () => {
+    const calls = installFetchMock({
+      list: makeResponse({
+        items: [{ id: 11, filename: 'retry.png', description: 'old card text', analysis_status: 'done', tags: [] }],
+        total: 1
+      }),
+      pending: makeResponse({ items: [] }),
+      detail: [
+        makeResponse({ detail: 'Load broke.' }, false),
+        makeResponse({ id: 11, filename: 'retry.png', description: 'newer text', analysis_status: 'done', tags: [] })
+      ]
+    })
+    render(createElement(App))
+    fireEvent.click(await screen.findByText('retry.png'))
+    expect(await screen.findByText('Load broke.')).toBeTruthy()
+    expect(screen.getByText('Edit fields').disabled).toBe(true)
+
+    fireEvent.click(screen.getByText('Try again'))
+    expect(await screen.findByText('newer text')).toBeTruthy()
+    expect(calls.detail).toHaveLength(2)
+    expect(screen.queryByText('Load broke.')).toBeNull()
+    expect(screen.queryByText('Try again')).toBeNull()
+
+    fireEvent.click(screen.getByText('Edit fields'))
+    expect(screen.getByLabelText('Description').value).toBe('newer text')
+  })
+
   it('shows analysis errors returned by meme details', async () => {
     installFetchMock({
       list: makeResponse({

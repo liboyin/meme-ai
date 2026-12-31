@@ -213,6 +213,13 @@ no error line. Editing is still allowed (fields are empty strings).
 enters `error` status shortly after upload) or inject via repository in a test-only route.
 **Assert:** Red error line visible; `analysis_error` from API rendered.
 
+#### DM-10 — Details fail to load
+**Steps:** Abort `GET /api/memes/{id}`, such as with `page.route`, and open a card. Then remove the interference and click "Try again".
+
+**Assert:**
+- An error and the "Try again" button are visible, and "Edit fields" is disabled. "Delete meme" and "Close" stay enabled.
+- After the retry, the error and the button are gone, and "Edit fields" opens the form with the loaded text.
+
 ### 4.4 Fuzzy Search (FS)
 
 #### FS-01 — Results after debounce

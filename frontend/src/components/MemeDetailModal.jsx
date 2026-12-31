@@ -39,9 +39,11 @@ function MemeDetailDialog({
   detailId,
   detail,
   detailLoading,
+  detailLoadFailed,
   detailSaving,
   detailError,
   onClose,
+  onRetryLoad,
   onSave,
   onDelete
 }) {
@@ -60,7 +62,7 @@ function MemeDetailDialog({
   }, [onClose])
 
   // The draft starts from the current details, and later updates of the details leave it alone.
-  // While the details load, the card can show old text, and a draft of it would undo a newer edit.
+  // Until the details have loaded, the card can show old text, and a draft of it would undo a newer edit.
   function startEditing() {
     setForm(buildFormState(detail))
     setIsEditing(true)
@@ -115,6 +117,11 @@ function MemeDetailDialog({
             </div>
             {detailLoading && <p className="statusText">Refreshing details...</p>}
             {detailError && <p className="errorText">{detailError}</p>}
+            {detailLoadFailed && (
+              <button className="secondaryButton" type="button" onClick={onRetryLoad}>
+                Try again
+              </button>
+            )}
             {detail?.analysis_status === 'error' && detail?.analysis_error && (
               <p className="errorText">{detail.analysis_error}</p>
             )}
@@ -127,7 +134,7 @@ function MemeDetailDialog({
                       className="secondaryButton"
                       type="button"
                       onClick={startEditing}
-                      disabled={detailLoading || detailSaving}
+                      disabled={detailLoading || detailLoadFailed || detailSaving}
                     >
                       Edit fields
                     </button>

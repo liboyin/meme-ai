@@ -305,23 +305,31 @@ describe('MemeDetailModal', () => {
     expect(screen.getByText('Keep meme').disabled).toBe(true)
   })
 
-  it('starts no draft from a card while the details load', () => {
-    const show = (detailLoading) =>
+  it.each([
+    ['load', { detailLoading: true }],
+    ['could not be loaded', { detailLoadFailed: true }]
+  ])('starts no draft from a card whose details %s', (_case, state) => {
+    const show = (props) =>
       createElement(MemeDetailModal, {
         detailId: 9,
         detail: { filename: 'focus.png', description: 'old card text', tags: [] },
-        detailLoading,
+        detailLoading: false,
+        detailLoadFailed: false,
         detailSaving: false,
         detailError: '',
         onClose: vi.fn(),
+        onRetryLoad: vi.fn(),
         onSave: vi.fn(),
-        onDelete: vi.fn()
+        onDelete: vi.fn(),
+        ...props
       })
-    const { rerender } = render(show(true))
+    const { rerender } = render(show(state))
     expect(screen.getByText('Edit fields').disabled).toBe(true)
+    expect(screen.getByText('Delete meme').disabled).toBe(false)
 
-    rerender(show(false))
+    rerender(show({}))
     expect(screen.getByText('Edit fields').disabled).toBe(false)
+    expect(screen.queryByText('Try again')).toBeNull()
   })
 
   it('closes when the Escape key is pressed', () => {

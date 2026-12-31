@@ -25,6 +25,8 @@ export default function useDetailModal({
   const [detail, setDetail] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [busyIds, setBusyIds] = useState([])
+  const [detailLoadFailed, setDetailLoadFailed] = useState(false)
+  const [loadAttempt, setLoadAttempt] = useState(0)
   const [detailError, setDetailError] = useState('')
   const openIdRef = useRef(null)
   const shownSavesRef = useRef(0)
@@ -34,6 +36,7 @@ export default function useDetailModal({
     let cancelled = false
 
     async function loadDetail() {
+      setDetailLoadFailed(false)
       if (detailId === null) {
         setDetail(null)
         setDetailLoading(false)
@@ -54,6 +57,7 @@ export default function useDetailModal({
         }
       } catch (error) {
         if (!isOutdated()) {
+          setDetailLoadFailed(true)
           setDetailError(error.message || 'Could not load meme details.')
         }
       } finally {
@@ -68,7 +72,7 @@ export default function useDetailModal({
     return () => {
       cancelled = true
     }
-  }, [detailId])
+  }, [detailId, loadAttempt])
 
   /**
    * Lock a meme until its save or delete has ended.
@@ -98,6 +102,11 @@ export default function useDetailModal({
     setDetailId(meme.id)
     setDetail(meme)
     setDetailError('')
+  }
+
+  /** Load the details of the open meme again after a failure. */
+  function retryLoad() {
+    setLoadAttempt((attempt) => attempt + 1)
   }
 
   /** Close the dialog and drop its state. */
@@ -133,6 +142,9 @@ export default function useDetailModal({
       if (openIdRef.current === detailId) {
         shownSavesRef.current += 1
         setDetail(data)
+        // The saved details are current, so an earlier failure to load them no longer matters.
+        setDetailLoadFailed(false)
+        setDetailError('')
       }
       removePendingById(detailId)
       updateSearchResult(data)
@@ -178,9 +190,11 @@ export default function useDetailModal({
     detailId,
     detail,
     detailLoading,
+    detailLoadFailed,
     detailSaving,
     detailError,
     openDetail,
+    retryLoad,
     closeDetail,
     saveMemeDetails,
     deleteMeme

@@ -1074,8 +1074,48 @@ describe('useDetailModal', () => {
     await open(result, 11)
 
     expect(result.current.detailError).toBe(message)
+    expect(result.current.detailLoadFailed).toBe(true)
     expect(result.current.detail).toEqual({ id: 11, description: 'preview' })
     expect(result.current.detailLoading).toBe(false)
+  })
+
+  it('retryLoad loads the details of the open meme again', async () => {
+    const retry = deferred()
+    global.fetch
+      .mockResolvedValueOnce(makeHtmlResponse())
+      .mockImplementationOnce(() => retry.promise)
+    const { result } = renderDetailModal()
+    await open(result, 11)
+
+    act(() => {
+      result.current.retryLoad()
+    })
+    expect(global.fetch.mock.calls).toEqual([['/api/memes/11'], ['/api/memes/11']])
+    expect(result.current.detailLoading).toBe(true)
+    expect(result.current.detailLoadFailed).toBe(false)
+    expect(result.current.detailError).toBe('')
+
+    await act(async () => {
+      retry.resolve(makeResponse({ id: 11, description: 'loaded' }))
+    })
+    expect(result.current.detail).toEqual({ id: 11, description: 'loaded' })
+    expect(result.current.detailLoadFailed).toBe(false)
+  })
+
+  it('a failed load does not carry over to the next meme', async () => {
+    global.fetch
+      .mockResolvedValueOnce(makeHtmlResponse())
+      .mockImplementationOnce(() => new Promise(() => {}))
+    const { result } = renderDetailModal()
+    await open(result, 11)
+    act(() => {
+      result.current.closeDetail()
+    })
+    expect(result.current.detailLoadFailed).toBe(false)
+
+    await open(result, 12)
+
+    expect(result.current.detailLoadFailed).toBe(false)
   })
 
   it('loadDetail ignores stale responses when detailId changes before the fetch resolves', async () => {
@@ -1159,8 +1199,40 @@ describe('useDetailModal', () => {
     })
 
     expect(result.current.detail).toEqual({ id: 3, description: 'saved' })
+    expect(result.current.detailLoadFailed).toBe(false)
     expect(result.current.detailError).toBe('')
     expect(result.current.detailLoading).toBe(false)
+  })
+
+  it.each([
+    ['success', makeResponse({ id: 3, description: 'saved' }), false, '', 'saved'],
+    ['failure', makeResponse({ detail: 'Save blocked.' }, false), true, 'Save blocked.', 'preview']
+  ])('a save that ends after a failed load of its reopened meme with a %s', async (
+    _case, response, loadFailed, message, description
+  ) => {
+    const save = deferred()
+    global.fetch
+      .mockResolvedValueOnce(makeResponse({ id: 3, description: 'loaded' }))
+      .mockImplementationOnce(() => save.promise)
+      .mockResolvedValueOnce(makeHtmlResponse())
+    const { result } = renderDetailModal()
+    await open(result, 3)
+    act(() => {
+      result.current.saveMemeDetails({ description: 'saved' }).catch(() => {})
+    })
+    act(() => {
+      result.current.closeDetail()
+    })
+    await open(result, 3)
+    expect(result.current.detailLoadFailed).toBe(true)
+
+    await act(async () => {
+      save.resolve(response)
+    })
+
+    expect(result.current.detailLoadFailed).toBe(loadFailed)
+    expect(result.current.detailError).toBe(message)
+    expect(result.current.detail.description).toBe(description)
   })
 
   it('saveMemeDetails returns null without fetching when detailId is null', async () => {
