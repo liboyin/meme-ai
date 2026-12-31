@@ -97,6 +97,8 @@ def export_library(db_path: Path, folder: Path) -> int:
     _sync_folder(folder / "images")
     _sync_folder(folder)
     partial.rename(folder / METADATA_NAME)
+    # A crash after the success message must not lose the new name.
+    _sync_folder(folder)
     return len(memes)
 
 

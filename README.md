@@ -105,18 +105,23 @@ The folder holds these parts:
 - `metadata.json`: the metadata of every meme, with its image file and its `sha256`. The export writes this file last, so a folder without it is incomplete.
 - `memes.db`: a snapshot of the database, from which you restore.
 
-To restore, stop the backend and the worker, and replace the database with the snapshot. Set `db` to the database that the app uses, which is the value of `DB_PATH` in the environment or in `.env`. The default is `memes.db`:
+To restore, stop the backend and the worker, and put the snapshot in place of the database. Set `db` to the database that the app uses, which is the value of `DB_PATH` in the environment or in `.env`. The default is `memes.db`:
 
 ```bash
-db=memes.db
-mkdir replaced &&
-  mv "$db"* replaced/ &&
+(
+  set -e
+  db=memes.db
+  mkdir replaced
+  for file in "$db" "$db-wal" "$db-shm"; do
+    if [ -e "$file" ]; then mv "$file" replaced/; fi
+  done
   cp ~/meme-backup/memes.db "$db"
+)
 ```
 
-SQLite keeps recent changes in two files beside the database, whose names end in `-wal` and `-shm`. The pattern moves them away too, because SQLite could otherwise apply old changes to the restored file and damage it. Delete `replaced/` once the app shows your library again.
+The steps move the current database to `replaced/`, if there is one. SQLite keeps recent changes in the `-wal` and `-shm` files. They move too, because SQLite could otherwise apply old changes to the restored file and damage it. Delete `replaced/` once the app shows your library again. If `replaced/` exists before you start, the steps stop and change nothing.
 
-With Docker Compose, export inside the container and copy the folder out. Choose a new folder for each backup, because `mkdir` stops the commands if `meme-backup` exists:
+With Docker Compose, export inside the container and copy the folder out:
 
 ```bash
 mkdir meme-backup &&
@@ -125,16 +130,25 @@ mkdir meme-backup &&
   docker compose exec backend rm -r /tmp/meme-backup
 ```
 
-If one of these commands fails, delete both copies of `meme-backup` and start again. An interrupted copy can hold `metadata.json` without every image.
+- If `mkdir` fails, `meme-backup` already exists and can hold an earlier backup. Keep it, and use another name for the new folder.
+- If a later command fails, the new backup is incomplete, even if it holds `metadata.json`. Delete the new folder, and delete `/tmp/meme-backup` in the container.
 
-To restore into the volume, run the same steps in a container:
+To restore into the volume, run the same steps in a container. The services start only if the restore succeeds:
 
 ```bash
-docker compose stop backend worker
-docker compose run --rm --no-deps -v "$PWD/meme-backup/memes.db:/snapshot.db:ro" backend \
-  sh -c 'mkdir /data/replaced && mv /data/memes.db* /data/replaced/ && cp /snapshot.db /data/memes.db'
-docker compose start backend worker
+docker compose stop backend worker &&
+  docker compose run --rm --no-deps -v "$PWD/meme-backup/memes.db:/snapshot.db:ro" backend sh -ec '
+    db=/data/memes.db
+    mkdir /data/replaced
+    for file in "$db" "$db-wal" "$db-shm"; do
+      if [ -e "$file" ]; then mv "$file" /data/replaced/; fi
+    done
+    cp /snapshot.db "$db"
+  ' &&
+  docker compose up -d
 ```
+
+Once the app shows your library again, delete the old files with `docker compose exec backend rm -r /data/replaced`.
 
 ## Tests And Linting
 

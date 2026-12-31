@@ -175,6 +175,17 @@ def test_failed_export_has_no_metadata_file(failing_sync, library, image_bytes, 
     assert not (folder / "metadata.json").exists()
 
 
+def test_export_syncs_the_completion_marker(library, monkeypatch, tmp_path):
+    """A crash right after a success must not make a complete backup look incomplete."""
+    folder = tmp_path / "backup"
+    marked_at_sync = []
+    monkeypatch.setattr(library.export, "_sync_folder", lambda _: marked_at_sync.append((folder / "metadata.json").exists()))
+
+    library.export.export_library(tmp_path / "memes.db", folder)
+
+    assert marked_at_sync == [False, False, True]
+
+
 def test_export_refuses_an_existing_folder(library, image_bytes, tmp_path):
     """An earlier backup may be the only good one, so a new export never writes into it."""
     add_meme(library, image_bytes())
