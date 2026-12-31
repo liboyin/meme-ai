@@ -142,7 +142,7 @@ for path in sys.argv[1:]: file = os.open(path, os.O_RDONLY); os.fsync(file); os.
 )
 ```
 
-`metadata.json` gets its name only after the whole transfer succeeds and is on the disk, so a folder without it is incomplete here too. The steps flush the files with Python, because `sync` reports a failed write only on some systems. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
+`metadata.json` gets its name only after the whole transfer and the flush of every file succeed, so a folder without it is incomplete here too. A drive can still hold the last writes in its own cache, so wait a moment before you unplug it or cut the power. The steps flush the files with Python, because `sync` reports a failed write only on some systems. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
 
 To restore into the volume, run the same steps in a container. The services start only if the restore succeeds:
 
