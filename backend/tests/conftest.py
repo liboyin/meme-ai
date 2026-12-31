@@ -1,5 +1,6 @@
 """Shared pytest fixtures for backend tests."""
 
+import functools
 import json
 from io import BytesIO
 from types import SimpleNamespace
@@ -118,6 +119,16 @@ def load_test_modules(monkeypatch, tmp_path):
         config.get_settings.cache_clear()
         # Reset the shared OpenAI client so a client from a previous test cannot leak in.
         monkeypatch.setattr(llm, "_openai_client", None)
+
+        # The databases of the tests are disposable, so they need no wait for the disk after each commit.
+        configure_connection = database._configure_connection
+
+        @functools.wraps(configure_connection)
+        def _configure_without_sync(connection):
+            configure_connection(connection).execute("PRAGMA synchronous=OFF;")
+            return connection
+
+        monkeypatch.setattr(database, "_configure_connection", _configure_without_sync)
 
         if api_key:
             monkeypatch.setattr(llm, "_get_client", lambda: FakeClient())

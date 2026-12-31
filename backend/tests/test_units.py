@@ -530,6 +530,20 @@ def test_repository_list_memes_supports_requested_sort(load_test_modules, image_
     db.close()
 
 
+def test_production_connections_wait_for_the_disk(load_test_modules, tmp_path):
+    """The fixture turns the disk waits off, so only this test sees the settings that protect the library."""
+    configure_connection = load_test_modules().database._configure_connection.__wrapped__
+    db = configure_connection(sqlite3.connect(tmp_path / "production.db"))
+    settings = {
+        name: db.execute(f"PRAGMA {name}").fetchone()[0]
+        for name in ("journal_mode", "busy_timeout", "foreign_keys", "synchronous")
+    }
+    db.close()
+
+    # The value 2 is FULL, the default of SQLite.
+    assert settings == {"journal_mode": "wal", "busy_timeout": 5000, "foreign_keys": 1, "synchronous": 2}
+
+
 def test_init_db_adds_queue_columns_and_indexes(load_test_modules):
     """init_db creates phash, queue columns, and all expected indexes."""
     modules = load_test_modules()
