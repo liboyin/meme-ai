@@ -64,3 +64,5 @@ README.md recorded D1 to D6 before this file existed.
 <a id="d11"></a>**D11: a failed AI search is an error, not an empty result.** On 31 December 2026, the user chose HTTP 502 with the code `llm_failed` for a search in which the LLM provider gives no usable ranking ([T16](tasks/closed/T16.md)). An empty result had told the user that no meme matches. The status 503 stays reserved for a missing API key.
 
 <a id="d12"></a>**D12: the default LLM model is `gpt-6-luna`.** On 31 December 2026, the user chose it over `gpt-4o` ([T23](tasks/closed/T23.md)). It accepts images and structured outputs through the Chat Completions API, which the app uses. The app sends no reasoning effort. The default of the model is medium, which the user wants, and another provider could reject the parameter.
+
+<a id="d13"></a>**D13: the user accepts damage from a power cut or a failing disk.** On 31 December 2026, the user accepted this risk for the library and its backups. New code and new instructions need no protection against it. A full disk and an interrupted copy are ordinary failures, and they must still never leave an incomplete backup that looks complete.

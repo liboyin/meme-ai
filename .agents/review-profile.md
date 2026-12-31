@@ -19,6 +19,7 @@ Classify findings against realistic use of this project:
 - A finding is Blocking only if realistic use can corrupt data, break a public contract, weaken security or certify the wrong work.
 - A finding that needs an unusual environment outside this project's documented assumptions is at most Non-blocking. The app has one user, on one machine.
 - A visible failure that stops clearly and succeeds on a retry after a fix is at most Non-blocking.
+- Damage that only a power cut or a failing disk can cause is not a finding ([D13](../DESIGN.md#d13)). A full disk and an interrupted copy still count.
 
 ## Scratch-copy safety
 

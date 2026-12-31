@@ -18,7 +18,7 @@ None.
 - [T15](open/T15.md) — Medium. Fix frontend search, polling, modal, and error-handling bugs.
 - [T17](open/T17.md) — Medium. Speed up gates and backend test SQLite commits.
 - [T19](open/T19.md) — Low. Replace axios with native XMLHttpRequest for upload progress.
-- [T24](open/T24.md) — Medium. Move the Docker backup and the restore steps into tested scripts.
+- [T24](open/T24.md) — Medium. Test the backup and restore commands of README.
 - [T25](open/T25.md) — Low. Say when the app may load `.env`.
 
 ## Deferred findings
