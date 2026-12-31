@@ -4,7 +4,7 @@ This file holds the recommended order, the constraints that several tasks share,
 
 ## Recommended order
 
-T15 and T24 come first. T15 makes the frontend reliable, and T24 puts the backup and restore steps under test. T5 and T25 are low-priority improvements. T6 and T7 wait for their triggers, though editing `frontend/tests/hooks.test.jsx` in T15 will fire T6's trigger.
+T15 and T24 come first. T15 makes the frontend reliable, and T24 puts the backup and restore steps under test. T5 and T25 are low-priority improvements. T6 waits for T15, which rewrites many of the same tests, as [T19 (upload without axios)](closed/T19.md#accepted-boundary) records. T7 waits for its trigger.
 
 ## Shared constraints
 

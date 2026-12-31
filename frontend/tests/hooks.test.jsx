@@ -784,14 +784,17 @@ describe('useUpload', () => {
   it.each([
     ['an unknown total', { lengthComputable: false, loaded: 1, total: 4 }],
     ['an empty total', { lengthComputable: true, loaded: 0, total: 0 }]
-  ])('ignores a progress event with %s', (_case, event) => {
+  ])('keeps the progress after an event with %s', (_case, event) => {
     const { result, request } = startUpload(['a.png'])
+    act(() => {
+      request.upload.onprogress({ lengthComputable: true, loaded: 1, total: 2 })
+    })
 
     act(() => {
       request.upload.onprogress(event)
     })
 
-    expect(result.current.uploadProgress).toBe(0)
+    expect(result.current.uploadProgress).toBe(50)
   })
 
   it.each([
