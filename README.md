@@ -141,18 +141,18 @@ With Docker Compose, export inside the container and stream the result into a ne
 
 `metadata.json` gets its name only after the whole transfer succeeds, so a folder without it is incomplete here too. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
 
-To restore into the volume, run the same steps in a container. The services start only if the restore succeeds:
+To restore into the volume, run the same steps in a container. Your shell reads the snapshot and sends it to the container, because the container may lack the permission to read your files. The services start only if the restore succeeds:
 
 ```bash
 docker compose stop backend worker &&
-  docker compose run --rm --no-deps -v "$PWD/meme-backup/memes.db:/snapshot.db:ro" backend sh -ec '
+  docker compose run --rm --no-deps -T backend sh -ec '
     db=/data/memes.db
     mkdir /data/replaced
     for file in "$db" "$db-wal" "$db-shm"; do
       if [ -e "$file" ]; then mv "$file" /data/replaced/; fi
     done
-    cp /snapshot.db "$db"
-  ' &&
+    cat > "$db"
+  ' < meme-backup/memes.db &&
   docker compose up -d
 ```
 

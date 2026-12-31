@@ -17,7 +17,8 @@ import pytest
 ROOT = Path(__file__).parents[2]
 
 # This stand-in for Docker runs the scripts of the containers on the host. It accepts only the commands that README
-# uses, and it logs each service command. The container paths of a mount become the paths that the test owns.
+# uses, and it logs each service command. The path of the volume becomes a path that the test owns. A mount of a host
+# file is not among the commands: the container has another user, who cannot read a private file of the host.
 DOCKER = """\
 import os, subprocess, sys
 
@@ -36,11 +37,8 @@ match sys.argv[1:]:
     case ["compose", "exec", "-T", "backend", "sh", options, script]:
         settings = {"DB_PATH": os.environ["CONTAINER_DB_PATH"], "PYTHONPATH": os.environ["CONTAINER_PYTHONPATH"]}
         sys.exit(run_in_container(options, script, **settings))
-    case ["compose", "run", "--rm", "--no-deps", "-v", mount, "backend", "sh", options, script]:
-        source, target, mode = mount.split(":")
-        assert os.path.isabs(source) and mode == "ro"
-        script = script.replace("/data", os.environ["VOLUME"]).replace(target, source)
-        sys.exit(log("run") or run_in_container(options, script))
+    case ["compose", "run", "--rm", "--no-deps", "-T", "backend", "sh", options, script]:
+        sys.exit(log("run") or run_in_container(options, script.replace("/data", os.environ["VOLUME"])))
     case ["compose", "stop", "backend", "worker"]:
         sys.exit(log("stop"))
     case ["compose", "up", "-d"]:
@@ -237,10 +235,10 @@ def restore(request, host):
     """Return the folder of the database, and a function that restores a backup into it with the steps of README."""
     if request.param == "local":
         folder, backup, content = host.work, host.home / "meme-backup", "cp ~/meme-backup/memes.db"
-        success = []
+        success, failed_restore_moves_to = [], "replaced/"
     else:
         folder, backup, content = host.volume, host.work / "meme-backup", "docker compose run"
-        success = ["stop", "run", "up"]
+        success, failed_restore_moves_to = ["stop", "run", "up"], ""
     backup.mkdir()
     (backup / "memes.db").write_bytes(b"snapshot")
     return SimpleNamespace(
@@ -248,6 +246,7 @@ def restore(request, host):
         backup=backup,
         run=lambda: host.run(readme_block(content)),
         services_started=lambda: host.docker_log() == success,
+        failed_restore_moves_to=failed_restore_moves_to,
     )
 
 
@@ -288,14 +287,18 @@ def test_restore_keeps_the_files_of_an_earlier_restore(restore, host):
 
 
 def test_restore_keeps_the_database_if_the_backup_is_missing(restore, host):
-    """The app would create an empty library in place of the missing one, so the services must stay stopped."""
+    """The app would create an empty library in place of the missing one, so the services must stay stopped.
+
+    The Docker steps read the backup first, so there the database also stays in its place.
+    """
     write_files(restore.folder, CURRENT_DATABASE)
     (restore.backup / "memes.db").unlink()
 
     result = restore.run()
 
     assert result.returncode != 0
-    assert read_files(restore.folder) == {f"replaced/{name}": data for name, data in CURRENT_DATABASE.items()}
+    moves_to = restore.failed_restore_moves_to
+    assert read_files(restore.folder) == {f"{moves_to}{name}": data for name, data in CURRENT_DATABASE.items()}
     assert "up" not in host.docker_log()
 
 
