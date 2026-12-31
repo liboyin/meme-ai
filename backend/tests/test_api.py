@@ -62,7 +62,7 @@ def test_full_backend_flow_with_mocked_llm(load_test_modules, image_bytes):
         assert image_response.status_code == 200
         assert image_response.headers["content-type"] == "image/png"
 
-        fuzzy = client.get("/api/search", params={"q": "dramatic reaction", "mode": "fuzzy"})
+        fuzzy = client.get("/api/search", params={"q": "dramatic reaction"})
         assert fuzzy.status_code == 200
         assert fuzzy.json()["items"][0]["id"] == meme_id
 
@@ -488,7 +488,7 @@ def test_manual_metadata_update_reindexes_fts(load_test_modules, image_bytes):
         assert updated["analysis_error"] is None
         assert updated["tags"] == ["cat", "deadpan", "meeting"]
 
-        fuzzy = client.get("/api/search", params={"q": "deadpan meeting", "mode": "fuzzy"})
+        fuzzy = client.get("/api/search", params={"q": "deadpan meeting"})
         assert fuzzy.status_code == 200
         assert fuzzy.json()["items"][0]["id"] == meme_id
 

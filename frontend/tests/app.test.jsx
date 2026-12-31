@@ -433,6 +433,56 @@ describe('App', () => {
     expect(screen.getByText('LLM search is unavailable.')).toBeTruthy()
   }, 10000)
 
+  it('shows an edit and a delete in the search results without a new search', async () => {
+    vi.useFakeTimers()
+    const card = { analysis_status: 'done', tags: [] }
+    const deletion = deferred()
+    const calls = installFetchMock({
+      list: makeResponse({ items: [], total: 0 }),
+      pending: makeResponse({ items: [] }),
+      search: makeResponse({
+        items: [
+          { ...card, id: 21, filename: 'kept.png', description: 'old text' },
+          { ...card, id: 22, filename: 'deleted.png', description: 'unwanted' }
+        ]
+      }),
+      detail: (url) => makeResponse({ ...card, id: Number(url.split('/').pop()), description: 'full text' }),
+      update: makeResponse({ ...card, id: 21, filename: 'kept.png', description: 'new text' }),
+      delete: () => deletion.promise
+    })
+    render(createElement(App))
+    fireEvent.change(screen.getByPlaceholderText('Describe the vibe, joke, or situation'), {
+      target: { value: 'text' }
+    })
+    await advanceTimers(300)
+
+    fireEvent.click(screen.getByText('kept.png'))
+    await flushMicrotasks()
+    fireEvent.click(screen.getByText('Edit fields'))
+    await act(async () => {
+      fireEvent.click(screen.getByText('Save metadata'))
+    })
+    fireEvent.click(screen.getByText('Close'))
+    expect(screen.getByText('new text')).toBeTruthy()
+    expect(screen.queryByText('old text')).toBeNull()
+
+    fireEvent.click(screen.getByText('deleted.png'))
+    await flushMicrotasks()
+    fireEvent.click(screen.getByText('Delete meme'))
+    fireEvent.click(screen.getByText('Delete permanently'))
+    fireEvent.click(screen.getByText('Delete permanently'))
+    expect(calls.delete).toHaveLength(1)
+    await act(async () => {
+      deletion.resolve(makeResponse({ deleted: true }))
+    })
+    await advanceTimers(1000)
+
+    expect(screen.queryByText('deleted.png')).toBeNull()
+    expect(screen.getByText('kept.png')).toBeTruthy()
+    expect(screen.getByText('1 result for "text".')).toBeTruthy()
+    expect(calls.search).toHaveLength(1)
+  })
+
   it('uploads files with progress, partial errors, and polling refresh', async () => {
     vi.useFakeTimers()
 
@@ -514,7 +564,7 @@ describe('App', () => {
 
     await answerUpload(409, { detail: 'Upload exploded.' })
 
-    expect((await screen.findAllByText('Upload exploded.')).length).toBe(2)
+    expect(await screen.findAllByText('Upload exploded.')).toHaveLength(1)
   })
 
   it('falls back to the default upload error message', async () => {
@@ -534,7 +584,7 @@ describe('App', () => {
 
     await answerUpload(0)
 
-    expect((await screen.findAllByText('Upload failed.')).length).toBe(2)
+    expect(await screen.findAllByText('Upload failed.')).toHaveLength(1)
   })
 
   it('ignores empty file selections', async () => {

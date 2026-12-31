@@ -1,11 +1,31 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
+import readJson from '../readJson'
 
-export default function useDetailModal({ removePendingById, refreshCollection }) {
+/**
+ * Manage the detail dialog: load, edit, and delete one meme.
+ *
+ * A save or a delete can end after the user closed the dialog or opened another meme. It then still updates the
+ * gallery and the search results, but it leaves the dialog alone.
+ *
+ * @param {object} options
+ * @param {(id: number) => void} options.removePendingById - Stops tracking the analysis of a changed meme.
+ * @param {() => void} options.refreshCollection - Loads the gallery page again.
+ * @param {(meme: object) => void} options.updateSearchResult - Shows an edited meme in the search results.
+ * @param {(id: number) => void} options.removeSearchResult - Removes a deleted meme from the search results.
+ * @returns {object} Dialog state and actions consumed by the app shell.
+ */
+export default function useDetailModal({
+  removePendingById,
+  refreshCollection,
+  updateSearchResult,
+  removeSearchResult
+}) {
   const [detailId, setDetailId] = useState(null)
   const [detail, setDetail] = useState(null)
   const [detailLoading, setDetailLoading] = useState(false)
   const [detailSaving, setDetailSaving] = useState(false)
   const [detailError, setDetailError] = useState('')
+  const openIdRef = useRef(null)
 
   useEffect(() => {
     let cancelled = false
@@ -22,10 +42,7 @@ export default function useDetailModal({ removePendingById, refreshCollection })
         setDetailLoading(true)
         setDetailError('')
         const response = await fetch(`/api/memes/${detailId}`)
-        const data = await response.json()
-        if (!response.ok) {
-          throw new Error(data?.detail || 'Could not load meme details.')
-        }
+        const data = await readJson(response)
         if (!cancelled) {
           setDetail(data)
         }
@@ -47,19 +64,35 @@ export default function useDetailModal({ removePendingById, refreshCollection })
     }
   }, [detailId])
 
+  /**
+   * Open the dialog with the known fields of a meme, and load the rest.
+   *
+   * @param {object} meme - The meme of the selected card.
+   */
   function openDetail(meme) {
+    openIdRef.current = meme.id
     setDetailId(meme.id)
     setDetail(meme)
+    setDetailSaving(false)
     setDetailError('')
   }
 
+  /** Close the dialog and drop its state. */
   function closeDetail() {
+    openIdRef.current = null
     setDetailId(null)
     setDetail(null)
     setDetailSaving(false)
     setDetailError('')
   }
 
+  /**
+   * Save the edited fields of the open meme.
+   *
+   * @param {object} fields - The searchable fields, as the API expects them.
+   * @returns {Promise<object | null>} The saved meme, or null if no meme is open.
+   * @throws {Error} If the save fails, so that the dialog keeps the draft.
+   */
   async function saveMemeDetails(fields) {
     if (detailId === null) {
       return null
@@ -73,35 +106,49 @@ export default function useDetailModal({ removePendingById, refreshCollection })
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(fields)
       })
-      const data = await response.json()
-      if (!response.ok) {
-        throw new Error(data?.detail || 'Save failed.')
-      }
+      const data = await readJson(response)
 
-      setDetail(data)
+      if (openIdRef.current === detailId) {
+        setDetail(data)
+      }
       removePendingById(detailId)
+      updateSearchResult(data)
       refreshCollection()
       return data
     } catch (error) {
-      setDetailError(error.message || 'Save failed.')
+      if (openIdRef.current === detailId) {
+        setDetailError(error.message || 'Save failed.')
+      }
       throw error
     } finally {
-      setDetailSaving(false)
+      if (openIdRef.current === detailId) {
+        setDetailSaving(false)
+      }
     }
   }
 
+  /**
+   * Delete a meme, and close its dialog if that succeeds. The dialog shows a failure.
+   *
+   * @param {number} id - The ID of the meme.
+   */
   async function deleteMeme(id) {
     try {
+      setDetailSaving(true)
+      setDetailError('')
       const response = await fetch(`/api/memes/${id}`, { method: 'DELETE' })
-      if (!response.ok) {
-        const data = await response.json()
-        throw new Error(data?.detail || 'Delete failed.')
-      }
+      await readJson(response)
       removePendingById(id)
-      closeDetail()
+      removeSearchResult(id)
+      if (openIdRef.current === id) {
+        closeDetail()
+      }
       refreshCollection()
     } catch (error) {
-      setDetailError(error.message || 'Delete failed.')
+      if (openIdRef.current === id) {
+        setDetailError(error.message || 'Delete failed.')
+        setDetailSaving(false)
+      }
     }
   }
 

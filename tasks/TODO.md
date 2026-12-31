@@ -4,7 +4,7 @@ This file holds the recommended order, the constraints that several tasks share,
 
 ## Recommended order
 
-T15 and T24 come first. T15 makes the frontend reliable, and T24 puts the backup and restore steps under test. T5 and T25 are low-priority improvements. T6 waits for T15, which rewrites many of the same tests, as [T19 (upload without axios)](closed/T19.md#accepted-boundary) records. T7 waits for its trigger.
+T24 comes first, because it puts the backup and restore steps under test. T5 and T25 are low-priority improvements. T7 waits for its trigger.
 
 ## Shared constraints
 
@@ -13,9 +13,7 @@ None.
 ## Open tasks
 
 - [T5](open/T5.md) — Low. Keep the keyboard focus in the detail modal.
-- [T6](open/T6.md) — Low, deferred. Merge redundant test permutations.
 - [T7](open/T7.md) — Low, deferred. Semantic search with local embeddings.
-- [T15](open/T15.md) — Medium. Fix frontend search, polling, modal, and error-handling bugs.
 - [T24](open/T24.md) — Medium. Test the backup and restore commands of README.
 - [T25](open/T25.md) — Low. Say when the app may load `.env`.
 

@@ -14,6 +14,16 @@ function makeResponse(data, ok = true) {
   }
 }
 
+/** Return a response whose body is not JSON, such as the error page of a proxy. */
+function makeHtmlResponse(ok = false) {
+  return {
+    ok,
+    json: vi.fn(async () => {
+      throw new SyntaxError("Unexpected token '<'")
+    })
+  }
+}
+
 function deferred() {
   let resolve
   const promise = new Promise((nextResolve) => {
@@ -95,18 +105,11 @@ describe('useMemesCollection', () => {
     expect(result.current.total).toBe(0)
   })
 
-  it('sets collectionError when fetch responds with !ok', async () => {
-    global.fetch.mockResolvedValueOnce(makeResponse({}, false))
-
-    const { result } = renderHook(() => useMemesCollection())
-
-    await waitFor(() => {
-      expect(result.current.collectionError).toBe('Could not load memes.')
-    })
-  })
-
-  it('uses the fallback message when the collection request throws without a message', async () => {
-    global.fetch.mockRejectedValueOnce({})
+  it.each([
+    ['is rejected by the API', () => makeResponse({}, false)],
+    ['throws without a message', () => Promise.reject({})]
+  ])('shows a default message when the collection request %s', async (_case, response) => {
+    global.fetch.mockImplementationOnce(response)
 
     const { result } = renderHook(() => useMemesCollection())
 
@@ -181,6 +184,16 @@ describe('useMemesCollection', () => {
 })
 
 describe('useSearch', () => {
+  /** Type a query and wait until the debounced fuzzy search has ended. */
+  async function search(result, query) {
+    act(() => {
+      result.current.setSearchQuery(query)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(300)
+    })
+  }
+
   it('skips AI search without a query and resets to gallery mode when cleared', async () => {
     vi.useFakeTimers()
     global.fetch
@@ -188,7 +201,7 @@ describe('useSearch', () => {
       .mockResolvedValueOnce(makeResponse({ items: [{ id: 12 }] }))
       .mockResolvedValueOnce(makeResponse({ items: [{ id: 13 }] }))
 
-    const { result } = renderHook(() => useSearch({ refreshToken: 0 }))
+    const { result } = renderHook(() => useSearch())
 
     await act(async () => {
       await result.current.runAiSearch()
@@ -245,7 +258,7 @@ describe('useSearch', () => {
         })
     )
 
-    const { result, unmount } = renderHook(() => useSearch({ refreshToken: 0 }))
+    const { result, unmount } = renderHook(() => useSearch())
 
     act(() => {
       result.current.setSearchQuery('stale')
@@ -284,101 +297,79 @@ describe('useSearch', () => {
     expect(result.current.searchLoading).toBe(false)
   })
 
-  it('uses fallback message when fuzzy search response has no detail', async () => {
+  it.each([
+    ['the API detail', () => makeResponse({ detail: 'Query too long.' }, false), 'Query too long.'],
+    ['a default for a response without a message', () => makeResponse({}, false), 'Fuzzy search failed.'],
+    ['a default for an error page that is not JSON', () => makeHtmlResponse(), 'Fuzzy search failed.'],
+    ['a default for a page that is not JSON', () => makeHtmlResponse(true), 'Fuzzy search failed.'],
+    ['a default for an error without a message', () => Promise.reject({}), 'Fuzzy search failed.']
+  ])('reports a failed fuzzy search with %s', async (_case, response, message) => {
     vi.useFakeTimers()
-    global.fetch.mockResolvedValueOnce(makeResponse({}, false))
+    global.fetch.mockImplementationOnce(response)
+    const { result } = renderHook(() => useSearch())
 
-    const { result } = renderHook(() => useSearch({ refreshToken: 0 }))
+    await search(result, 'test')
 
-    act(() => { result.current.setSearchQuery('test') })
+    expect(result.current.searchError).toBe(message)
+    expect(result.current.searchResults).toEqual([])
+    expect(result.current.searchLoading).toBe(false)
+  })
+
+  it.each([
+    ['succeeds', () => makeResponse({ items: [{ id: 1 }] })],
+    ['fails', () => makeResponse({}, false)]
+  ])('sends one request for a query whose fuzzy search %s', async (_case, response) => {
+    vi.useFakeTimers()
+    global.fetch.mockImplementation(async () => response())
+    const { result } = renderHook(() => useSearch())
+
+    await search(result, 'cats & dogs')
     await act(async () => {
-      await vi.advanceTimersByTimeAsync(300)
-      await Promise.resolve()
-      await Promise.resolve()
+      await vi.advanceTimersByTimeAsync(1000)
     })
 
-    expect(result.current.searchError).toBe('Fuzzy search failed.')
-    expect(result.current.searchResults).toEqual([])
+    expect(global.fetch.mock.calls).toEqual([['/api/search?q=cats%20%26%20dogs']])
+    expect(result.current.searchMode).toBe('fuzzy')
   })
 
   it('falls back to empty array when fuzzy search returns no items field', async () => {
     vi.useFakeTimers()
     global.fetch.mockResolvedValueOnce(makeResponse({}))
+    const { result } = renderHook(() => useSearch())
 
-    const { result } = renderHook(() => useSearch({ refreshToken: 0 }))
-
-    act(() => { result.current.setSearchQuery('test') })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    await search(result, 'test')
 
     expect(result.current.searchMode).toBe('fuzzy')
     expect(result.current.searchResults).toEqual([])
+    expect(result.current.searchError).toBe('')
   })
 
-  it('uses fallback message when fuzzy search throws with no error.message', async () => {
-    vi.useFakeTimers()
-    global.fetch.mockRejectedValueOnce({})
-
-    const { result } = renderHook(() => useSearch({ refreshToken: 0 }))
-
-    act(() => { result.current.setSearchQuery('test') })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(result.current.searchError).toBe('Fuzzy search failed.')
-  })
-
-  it('uses data.detail fallback when AI search response has no error.message', async () => {
+  it.each([
+    [
+      'the nested API message',
+      () => makeResponse({ error: { message: 'No API key.' }, detail: 'Detail.' }, false),
+      'No API key.'
+    ],
+    ['the API detail', () => makeResponse({ detail: 'LLM unavailable' }, false), 'LLM unavailable'],
+    ['a default for a response without a message', () => makeResponse({}, false), 'AI search failed.'],
+    ['a default for an error page that is not JSON', () => makeHtmlResponse(), 'AI search failed.'],
+    ['a default for an error without a message', () => Promise.reject({}), 'AI search failed.']
+  ])('reports a failed AI search with %s', async (_case, response, message) => {
     vi.useFakeTimers()
     global.fetch
       .mockResolvedValueOnce(makeResponse({ items: [{ id: 1 }] }))
-      .mockResolvedValueOnce(makeResponse({ detail: 'LLM unavailable' }, false))
-
-    const { result } = renderHook(() => useSearch({ refreshToken: 0 }))
-
-    act(() => { result.current.setSearchQuery('cats') })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+      .mockImplementationOnce(response)
+    const { result } = renderHook(() => useSearch())
+    await search(result, 'cats')
 
     await act(async () => {
       await result.current.runAiSearch()
-      await Promise.resolve()
     })
 
-    expect(result.current.searchError).toBe('LLM unavailable')
+    expect(result.current.searchError).toBe(message)
     expect(result.current.searchMode).toBe('llm')
-  })
-
-  it('uses the hardcoded fallback when AI search response has no error info', async () => {
-    vi.useFakeTimers()
-    global.fetch
-      .mockResolvedValueOnce(makeResponse({ items: [{ id: 1 }] }))
-      .mockResolvedValueOnce(makeResponse({}, false))
-
-    const { result } = renderHook(() => useSearch({ refreshToken: 0 }))
-
-    act(() => { result.current.setSearchQuery('cats') })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    await act(async () => {
-      await result.current.runAiSearch()
-      await Promise.resolve()
-    })
-
-    expect(result.current.searchError).toBe('AI search failed.')
+    expect(result.current.searchResults).toEqual([])
+    expect(result.current.llmLoading).toBe(false)
   })
 
   it('falls back to empty array when AI search returns no items field', async () => {
@@ -386,47 +377,16 @@ describe('useSearch', () => {
     global.fetch
       .mockResolvedValueOnce(makeResponse({ items: [{ id: 1 }] }))
       .mockResolvedValueOnce(makeResponse({}))
-
-    const { result } = renderHook(() => useSearch({ refreshToken: 0 }))
-
-    act(() => { result.current.setSearchQuery('cats') })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+    const { result } = renderHook(() => useSearch())
+    await search(result, 'cats')
 
     await act(async () => {
       await result.current.runAiSearch()
-      await Promise.resolve()
     })
 
     expect(result.current.searchMode).toBe('llm')
     expect(result.current.searchResults).toEqual([])
-  })
-
-  it('uses fallback message when AI search throws with no error.message', async () => {
-    vi.useFakeTimers()
-    global.fetch
-      .mockResolvedValueOnce(makeResponse({ items: [{ id: 1 }] }))
-      .mockRejectedValueOnce({})
-
-    const { result } = renderHook(() => useSearch({ refreshToken: 0 }))
-
-    act(() => { result.current.setSearchQuery('cats') })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    await act(async () => {
-      await result.current.runAiSearch()
-      await Promise.resolve()
-    })
-
-    expect(result.current.searchError).toBe('AI search failed.')
-    expect(result.current.searchMode).toBe('llm')
+    expect(result.current.searchError).toBe('')
   })
 
   it('typing after AI search clears AI results and refreshes fuzzy results', async () => {
@@ -436,7 +396,7 @@ describe('useSearch', () => {
       .mockResolvedValueOnce(makeResponse({ items: [{ id: 20 }] }))
       .mockResolvedValueOnce(makeResponse({ items: [{ id: 30 }] }))
 
-    const { result } = renderHook(() => useSearch({ refreshToken: 0 }))
+    const { result } = renderHook(() => useSearch())
 
     act(() => { result.current.setSearchQuery('cats') })
     await act(async () => {
@@ -467,45 +427,126 @@ describe('useSearch', () => {
     expect(result.current.searchResults).toEqual([{ id: 30 }])
   })
 
-  it('ignores late AI responses after the query changes', async () => {
+  it.each([
+    ['success', makeResponse({ items: [{ id: 99 }] })],
+    ['failure', makeResponse({ detail: 'Late failure.' }, false)]
+  ])('ignores a late AI %s after the query changes', async (_case, response) => {
     vi.useFakeTimers()
     const aiSearch = deferred()
-
     global.fetch
       .mockResolvedValueOnce(makeResponse({ items: [{ id: 1 }] }))
       .mockImplementationOnce(() => aiSearch.promise)
       .mockResolvedValueOnce(makeResponse({ items: [{ id: 2 }] }))
-
-    const { result } = renderHook(() => useSearch({ refreshToken: 0 }))
-
-    act(() => { result.current.setSearchQuery('cats') })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300)
-      await Promise.resolve()
-      await Promise.resolve()
+    const { result } = renderHook(() => useSearch())
+    await search(result, 'cats')
+    act(() => {
+      result.current.runAiSearch()
     })
+    await search(result, 'dogs')
 
-    let aiPromise
     await act(async () => {
-      aiPromise = result.current.runAiSearch()
-      await Promise.resolve()
-    })
-
-    act(() => { result.current.setSearchQuery('dogs') })
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(300)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    aiSearch.resolve(makeResponse({ items: [{ id: 99 }] }))
-    await act(async () => {
-      await aiPromise
-      await Promise.resolve()
+      aiSearch.resolve(response)
     })
 
     expect(result.current.searchMode).toBe('fuzzy')
     expect(result.current.searchResults).toEqual([{ id: 2 }])
+    expect(result.current.searchError).toBe('')
+  })
+
+  it('keeps the AI results when a slower fuzzy search of the same query ends', async () => {
+    vi.useFakeTimers()
+    const fuzzySearch = deferred()
+    global.fetch
+      .mockImplementationOnce(() => fuzzySearch.promise)
+      .mockResolvedValueOnce(makeResponse({ items: [{ id: 20 }] }))
+    const { result } = renderHook(() => useSearch())
+    await search(result, 'cats')
+    expect(result.current.searchLoading).toBe(true)
+
+    await act(async () => {
+      await result.current.runAiSearch()
+    })
+    expect(result.current.searchLoading).toBe(false)
+
+    await act(async () => {
+      fuzzySearch.resolve(makeResponse({ items: [{ id: 10 }] }))
+    })
+    expect(result.current.searchMode).toBe('llm')
+    expect(result.current.searchResults).toEqual([{ id: 20 }])
+  })
+
+  it('shows an edit and a delete in the results without a new search', async () => {
+    vi.useFakeTimers()
+    global.fetch.mockResolvedValueOnce(
+      makeResponse({
+        items: [
+          { id: 1, description: 'old', score: 9, reason: 'fits' },
+          { id: 2, description: 'other' },
+          { id: 3, description: 'unwanted' }
+        ]
+      })
+    )
+    const { result } = renderHook(() => useSearch())
+    await search(result, 'cats')
+
+    act(() => {
+      result.current.updateSearchResult({ id: 1, description: 'new' })
+      result.current.removeSearchResult(3)
+    })
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(1000)
+    })
+
+    expect(result.current.searchResults).toEqual([
+      { id: 1, description: 'new', score: 9, reason: 'fits' },
+      { id: 2, description: 'other' }
+    ])
+    expect(global.fetch).toHaveBeenCalledTimes(1)
+  })
+
+  it('applies an edit and a delete to a search response that predates them', async () => {
+    vi.useFakeTimers()
+    const before = [{ id: 1, description: 'old' }, { id: 2 }]
+    const fuzzySearch = deferred()
+    const aiSearch = deferred()
+    global.fetch
+      .mockImplementationOnce(() => fuzzySearch.promise)
+      .mockImplementationOnce(() => aiSearch.promise)
+    const { result } = renderHook(() => useSearch())
+    await search(result, 'cats')
+    act(() => {
+      result.current.runAiSearch()
+    })
+
+    act(() => {
+      result.current.updateSearchResult({ id: 1, description: 'new' })
+      result.current.removeSearchResult(2)
+    })
+
+    await act(async () => {
+      fuzzySearch.resolve(makeResponse({ items: before }))
+    })
+    expect(result.current.searchMode).toBe('fuzzy')
+    expect(result.current.searchResults).toEqual([{ id: 1, description: 'new' }])
+
+    await act(async () => {
+      aiSearch.resolve(makeResponse({ items: before }))
+    })
+    expect(result.current.searchMode).toBe('llm')
+    expect(result.current.searchResults).toEqual([{ id: 1, description: 'new' }])
+  })
+
+  it('trusts the response of a query that was typed after an edit', async () => {
+    vi.useFakeTimers()
+    global.fetch.mockResolvedValueOnce(makeResponse({ items: [{ id: 1, description: 'newer' }] }))
+    const { result } = renderHook(() => useSearch())
+    act(() => {
+      result.current.updateSearchResult({ id: 1, description: 'edited' })
+    })
+
+    await search(result, 'cats')
+
+    expect(result.current.searchResults).toEqual([{ id: 1, description: 'newer' }])
   })
 })
 
@@ -535,43 +576,121 @@ describe('usePendingPolling', () => {
       result.current.removePendingById(92)
       result.current.setPollingActive(false)
     })
-    expect(result.current.pendingItems).toEqual([])
+    expect(result.current.pendingItems).toEqual([{ id: 91, analysis_status: 'done' }])
     expect(result.current.pollingActive).toBe(false)
   })
 
-  it('sets empty items when initial fetch throws', async () => {
-    global.fetch.mockRejectedValueOnce(new Error('Network error'))
+  it.each([
+    ['throws', () => Promise.reject(new Error('Network error'))],
+    ['is rejected by the API', () => makeResponse({ items: [{ id: 1, analysis_status: 'pending' }] }, false)],
+    ['gets an error page that is not JSON', () => makeHtmlResponse()]
+  ])('does not start polling when the initial status request %s', async (_case, response) => {
+    global.fetch.mockImplementationOnce(response)
 
     const { result } = renderHook(() =>
       usePendingPolling({ onPendingChanged: vi.fn() })
     )
+    await act(async () => {})
 
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
+    expect(global.fetch).toHaveBeenCalledTimes(1)
     expect(result.current.pendingItems).toEqual([])
     expect(result.current.pollingActive).toBe(false)
   })
 
-  it('does not start polling when the initial status request is rejected by the API', async () => {
-    global.fetch.mockResolvedValueOnce(
-      makeResponse({ items: [{ id: 1, analysis_status: 'pending' }] }, false)
-    )
-
+  it.each([
+    ['lists no items', makeResponse({ items: [] })],
+    ['fails', makeHtmlResponse()]
+  ])('keeps an upload that ends before the initial status request %s', async (_case, response) => {
+    const initialStatus = deferred()
+    global.fetch.mockImplementationOnce(() => initialStatus.promise)
     const { result } = renderHook(() =>
       usePendingPolling({ onPendingChanged: vi.fn() })
     )
-
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
+    act(() => {
+      result.current.bootstrapPending([{ id: 1, analysis_status: 'pending' }])
     })
 
-    expect(result.current.pendingItems).toEqual([])
-    expect(result.current.pollingActive).toBe(false)
+    await act(async () => {
+      initialStatus.resolve(response)
+    })
+
+    expect(result.current.pendingCount).toBe(1)
+    expect(result.current.pollingActive).toBe(true)
+  })
+
+  /** Return the status entries of pending memes with these IDs. */
+  function pendingEntries(...ids) {
+    return ids.map((id) => ({ id, analysis_status: 'pending' }))
+  }
+
+  it('adds up rapid uploads, and the next poll finds no change', async () => {
+    vi.useFakeTimers()
+    const onPendingChanged = vi.fn()
+    global.fetch
+      .mockResolvedValueOnce(makeResponse({ items: [] }))
+      .mockResolvedValueOnce(makeResponse({ items: pendingEntries(5, 4, 3, 2, 1) }))
+    const { result } = renderHook(() => usePendingPolling({ onPendingChanged }))
+    await act(async () => {})
+
+    act(() => {
+      result.current.bootstrapPending(pendingEntries(1, 2, 3))
+    })
+    act(() => {
+      result.current.bootstrapPending(pendingEntries(4, 5))
+    })
+    expect(result.current.pendingCount).toBe(5)
+
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+    expect(result.current.pendingCount).toBe(5)
+    expect(onPendingChanged).not.toHaveBeenCalled()
+  })
+
+  it('counts a new meme once when a poll listed it before its upload ended', async () => {
+    global.fetch.mockResolvedValueOnce(makeResponse({ items: pendingEntries(2, 1) }))
+    const { result } = renderHook(() =>
+      usePendingPolling({ onPendingChanged: vi.fn() })
+    )
+    await act(async () => {})
+
+    act(() => {
+      result.current.bootstrapPending(pendingEntries(2, 3))
+    })
+
+    expect(result.current.pendingItems).toEqual(pendingEntries(3, 2, 1))
+  })
+
+  it('ignores a poll response from before an upload', async () => {
+    vi.useFakeTimers()
+    const earlyPoll = deferred()
+    global.fetch
+      .mockResolvedValueOnce(makeResponse({ items: pendingEntries(1) }))
+      .mockImplementationOnce(() => earlyPoll.promise)
+      .mockResolvedValueOnce(makeResponse({ items: pendingEntries(2) }))
+    const onPendingChanged = vi.fn()
+    const { result } = renderHook(() => usePendingPolling({ onPendingChanged }))
+    await act(async () => {})
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+
+    act(() => {
+      result.current.bootstrapPending(pendingEntries(2))
+    })
+    await act(async () => {
+      earlyPoll.resolve(makeResponse({ items: [] }))
+    })
+    expect(result.current.pendingCount).toBe(2)
+    expect(result.current.pollingActive).toBe(true)
+
+    // The next poll still notices that the first meme is done.
+    await act(async () => {
+      await vi.advanceTimersByTimeAsync(3000)
+    })
+    expect(result.current.pendingItems).toEqual(pendingEntries(2))
+    expect(onPendingChanged).toHaveBeenCalledTimes(1)
   })
 
   it('polls when active, calls onPendingChanged when items change, stops when no pending items', async () => {
@@ -629,60 +748,28 @@ describe('usePendingPolling', () => {
     expect(onPendingChanged).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps polling active when the poll fetch throws with pending items known', async () => {
+  it.each([
+    ['throws', () => Promise.reject(new Error('Poll network failure'))],
+    ['is rejected by the API', () => makeResponse({ detail: 'Server error' }, false)],
+    ['gets an error page that is not JSON', () => makeHtmlResponse()],
+    ['gets a page that is not JSON', () => makeHtmlResponse(true)]
+  ])('keeps the pending count and polling when a poll %s', async (_case, response) => {
     vi.useFakeTimers()
-
+    const onPendingChanged = vi.fn()
     global.fetch
-      .mockResolvedValueOnce(makeResponse({ items: [{ id: 1, analysis_status: 'pending' }] }))
-      .mockRejectedValueOnce(new Error('Poll network failure'))
-
-    const { result } = renderHook(() =>
-      usePendingPolling({ onPendingChanged: vi.fn() })
-    )
-
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(result.current.pollingActive).toBe(true)
+      .mockResolvedValueOnce(makeResponse({ items: pendingEntries(1) }))
+      .mockImplementationOnce(response)
+    const { result } = renderHook(() => usePendingPolling({ onPendingChanged }))
+    await act(async () => {})
 
     await act(async () => {
       await vi.advanceTimersByTimeAsync(3000)
-      await Promise.resolve()
-      await Promise.resolve()
     })
 
+    expect(global.fetch).toHaveBeenCalledTimes(2)
+    expect(result.current.pendingCount).toBe(1)
     expect(result.current.pollingActive).toBe(true)
-  })
-
-  it('keeps polling active when the poll response is not ok with pending items known', async () => {
-    vi.useFakeTimers()
-
-    global.fetch
-      .mockResolvedValueOnce(makeResponse({ items: [{ id: 1, analysis_status: 'pending' }] }))
-      .mockResolvedValueOnce(makeResponse({ detail: 'Server error' }, false))
-
-    const { result } = renderHook(() =>
-      usePendingPolling({ onPendingChanged: vi.fn() })
-    )
-
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(result.current.pollingActive).toBe(true)
-
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(3000)
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(result.current.pollingActive).toBe(true)
+    expect(onPendingChanged).not.toHaveBeenCalled()
   })
 
   it('stops polling after a failed poll when no known item is pending', async () => {
@@ -811,7 +898,7 @@ describe('useUpload', () => {
 
     await respond(status, body)
 
-    expect(result.current.uploadMessage).toBe(message)
+    expect(result.current.uploadMessage).toBe('')
     expect(result.current.uploadErrors).toEqual([message])
     expect(result.current.uploadProgress).toBe(0)
     expect(onCreated).not.toHaveBeenCalled()
@@ -822,7 +909,7 @@ describe('useUpload', () => {
 
     await respond(300, { items: [{ filename: 'a.png', status: 'created', id: 1 }] })
 
-    expect(result.current.uploadMessage).toBe('Upload failed.')
+    expect(result.current.uploadErrors).toEqual(['Upload failed.'])
     expect(onCreated).not.toHaveBeenCalled()
   })
 
@@ -872,78 +959,87 @@ describe('useUpload', () => {
 })
 
 describe('useDetailModal', () => {
-  it('openDetail sets detailId and triggers a detail fetch from the API', async () => {
-    global.fetch.mockResolvedValueOnce(makeResponse({ id: 1, filename: 'cat.png', description: 'a cat' }))
+  /** Render the hook with a mock for each callback. */
+  function renderDetailModal() {
+    const callbacks = {
+      removePendingById: vi.fn(),
+      refreshCollection: vi.fn(),
+      updateSearchResult: vi.fn(),
+      removeSearchResult: vi.fn()
+    }
+    const { result } = renderHook(() => useDetailModal(callbacks))
+    return { result, callbacks }
+  }
 
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById: vi.fn(), refreshCollection: vi.fn() })
-    )
-
+  /** Open a meme from its card and wait until its details have loaded. */
+  async function open(result, id) {
     await act(async () => {
-      result.current.openDetail({ id: 1, description: 'preview' })
+      result.current.openDetail({ id, description: 'preview' })
     })
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+  }
 
-    expect(result.current.detail?.description).toBe('a cat')
+  it('openDetail shows the card at once and then the details from the API', async () => {
+    const details = deferred()
+    global.fetch.mockImplementationOnce(() => details.promise)
+    const { result } = renderDetailModal()
+
+    await open(result, 1)
+    expect(global.fetch).toHaveBeenCalledWith('/api/memes/1')
     expect(result.current.detailId).toBe(1)
+    expect(result.current.detail).toEqual({ id: 1, description: 'preview' })
+    expect(result.current.detailLoading).toBe(true)
+
+    await act(async () => {
+      details.resolve(makeResponse({ id: 1, description: 'a cat' }))
+    })
+    expect(result.current.detail).toEqual({ id: 1, description: 'a cat' })
     expect(result.current.detailLoading).toBe(false)
   })
 
-  it('loadDetail sets a fallback error when the API responds with !ok and no detail field', async () => {
-    global.fetch.mockResolvedValueOnce(makeResponse({}, false))
+  it.each([
+    ['the API detail', () => makeResponse({ detail: 'Not found' }, false), 'Not found'],
+    ['a default for a response without a message', () => makeResponse({}, false), 'Could not load meme details.'],
+    ['a default for an error page that is not JSON', () => makeHtmlResponse(), 'Could not load meme details.'],
+    ['a default for an error without a message', () => Promise.reject({}), 'Could not load meme details.']
+  ])('reports details that fail to load with %s', async (_case, response, message) => {
+    global.fetch.mockImplementationOnce(response)
+    const { result } = renderDetailModal()
 
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById: vi.fn(), refreshCollection: vi.fn() })
-    )
+    await open(result, 11)
 
-    await act(async () => {
-      result.current.openDetail({ id: 11, description: 'preview' })
-    })
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(result.current.detailError).toBe('Could not load meme details.')
+    expect(result.current.detailError).toBe(message)
+    expect(result.current.detail).toEqual({ id: 11, description: 'preview' })
+    expect(result.current.detailLoading).toBe(false)
   })
 
-  it('loadDetail sets a fallback error when fetch throws without a message property', async () => {
-    global.fetch.mockRejectedValueOnce({})
+  it('loadDetail ignores stale responses when detailId changes before the fetch resolves', async () => {
+    const firstFetch = deferred()
+    global.fetch
+      .mockImplementationOnce(() => firstFetch.promise)
+      .mockResolvedValueOnce(makeResponse({ id: 8, description: 'second loaded' }))
+    const { result } = renderDetailModal()
 
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById: vi.fn(), refreshCollection: vi.fn() })
-    )
+    await open(result, 7)
+    await open(result, 8)
+    expect(result.current.detail?.description).toBe('second loaded')
+    expect(result.current.detailId).toBe(8)
 
     await act(async () => {
-      result.current.openDetail({ id: 12, description: 'preview' })
+      firstFetch.resolve(makeResponse({ id: 7, description: 'stale first' }))
     })
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(result.current.detailError).toBe('Could not load meme details.')
+    expect(result.current.detail?.description).toBe('second loaded')
   })
 
   it('closeDetail resets all state to initial values', async () => {
-    global.fetch.mockResolvedValueOnce(makeResponse({ id: 2, filename: 'dog.png', description: 'a dog' }))
-
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById: vi.fn(), refreshCollection: vi.fn() })
-    )
-
+    global.fetch
+      .mockResolvedValueOnce(makeResponse({ detail: 'Not found' }, false))
+      .mockImplementationOnce(() => new Promise(() => {}))
+    const { result } = renderDetailModal()
+    await open(result, 2)
     act(() => {
-      result.current.openDetail({ id: 2, description: 'preview' })
+      result.current.saveMemeDetails({})
     })
-    await waitFor(() => {
-      expect(result.current.detailId).toBe(2)
-    })
+    expect(result.current.detailSaving).toBe(true)
 
     act(() => {
       result.current.closeDetail()
@@ -955,94 +1051,31 @@ describe('useDetailModal', () => {
     expect(result.current.detailError).toBe('')
   })
 
-  it('saveMemeDetails puts to the API and invokes onMemeChanged callbacks on success', async () => {
+  it('saveMemeDetails puts to the API and updates the dialog, the gallery, and the search results', async () => {
+    const saved = { id: 3, description: 'saved' }
     global.fetch
       .mockResolvedValueOnce(makeResponse({ id: 3, description: 'loaded' }))
-      .mockResolvedValueOnce(makeResponse({ id: 3, description: 'saved' }))
-
-    const removePendingById = vi.fn()
-    const refreshCollection = vi.fn()
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById, refreshCollection })
-    )
-
-    await act(async () => {
-      result.current.openDetail({ id: 3, description: 'preview' })
-    })
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
+      .mockResolvedValueOnce(makeResponse(saved))
+    const { result, callbacks } = renderDetailModal()
+    await open(result, 3)
 
     await act(async () => {
       await result.current.saveMemeDetails({ description: 'saved' })
     })
 
-    expect(result.current.detail?.description).toBe('saved')
-    expect(removePendingById).toHaveBeenCalledWith(3)
-    expect(refreshCollection).toHaveBeenCalled()
-    expect(result.current.detailSaving).toBe(false)
-  })
-
-  it('saveMemeDetails sets detailError and rethrows when the API responds with !ok', async () => {
-    global.fetch
-      .mockResolvedValueOnce(makeResponse({ id: 4, description: 'loaded' }))
-      .mockResolvedValueOnce(makeResponse({ detail: 'Save failed.' }, false))
-
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById: vi.fn(), refreshCollection: vi.fn() })
+    expect(global.fetch).toHaveBeenLastCalledWith(
+      '/api/memes/3',
+      expect.objectContaining({ method: 'PUT', body: JSON.stringify({ description: 'saved' }) })
     )
-
-    await act(async () => {
-      result.current.openDetail({ id: 4, description: 'preview' })
-    })
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    let caughtError
-    await act(async () => {
-      try {
-        await result.current.saveMemeDetails({ description: 'updated' })
-      } catch (err) {
-        caughtError = err
-      }
-    })
-
-    expect(caughtError).toBeDefined()
-    expect(result.current.detailError).toBe('Save failed.')
-  })
-
-  it.each([
-    ['the API gives no detail', () => makeResponse({}, false)],
-    ['the request fails without a message', () => Promise.reject({})]
-  ])('saveMemeDetails always shows a message when %s', async (_case, saveResponse) => {
-    global.fetch
-      .mockResolvedValueOnce(makeResponse({ id: 4, description: 'loaded' }))
-      .mockImplementationOnce(saveResponse)
-
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById: vi.fn(), refreshCollection: vi.fn() })
-    )
-    await act(async () => {
-      result.current.openDetail({ id: 4, description: 'preview' })
-    })
-
-    await act(async () => {
-      await result.current.saveMemeDetails({ description: 'updated' }).catch(() => {})
-    })
-
-    expect(result.current.detailError).toBe('Save failed.')
+    expect(result.current.detail).toEqual(saved)
     expect(result.current.detailSaving).toBe(false)
+    expect(callbacks.removePendingById).toHaveBeenCalledWith(3)
+    expect(callbacks.updateSearchResult).toHaveBeenCalledWith(saved)
+    expect(callbacks.refreshCollection).toHaveBeenCalledTimes(1)
   })
 
   it('saveMemeDetails returns null without fetching when detailId is null', async () => {
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById: vi.fn(), refreshCollection: vi.fn() })
-    )
+    const { result } = renderDetailModal()
 
     const value = await result.current.saveMemeDetails({ description: 'noop' })
 
@@ -1050,113 +1083,150 @@ describe('useDetailModal', () => {
     expect(global.fetch).not.toHaveBeenCalled()
   })
 
-  it('deleteMeme calls DELETE and invokes onMemeChanged callbacks on success', async () => {
+  it.each([
+    ['the API detail', () => makeResponse({ detail: 'Save blocked.' }, false), 'Save blocked.'],
+    ['a default for a response without a message', () => makeResponse({}, false), 'Save failed.'],
+    ['a default for an error page that is not JSON', () => makeHtmlResponse(), 'Save failed.'],
+    ['a default for an error without a message', () => Promise.reject({}), 'Save failed.']
+  ])('saveMemeDetails rejects and reports a failure with %s', async (_case, response, message) => {
     global.fetch
-      .mockResolvedValueOnce(makeResponse({ id: 5, description: 'loaded' }))
-      .mockResolvedValueOnce(makeResponse({}))
-
-    const removePendingById = vi.fn()
-    const refreshCollection = vi.fn()
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById, refreshCollection })
-    )
-
-    act(() => {
-      result.current.openDetail({ id: 5, description: 'preview' })
-    })
-    await waitFor(() => {
-      expect(result.current.detailId).toBe(5)
-    })
+      .mockResolvedValueOnce(makeResponse({ id: 4, description: 'loaded' }))
+      .mockImplementationOnce(response)
+    const { result, callbacks } = renderDetailModal()
+    await open(result, 4)
 
     await act(async () => {
-      await result.current.deleteMeme(5)
+      await expect(result.current.saveMemeDetails({ description: 'updated' })).rejects.toBeDefined()
     })
 
-    expect(removePendingById).toHaveBeenCalledWith(5)
-    expect(refreshCollection).toHaveBeenCalled()
-    expect(result.current.detailId).toBeNull()
+    expect(result.current.detailError).toBe(message)
+    expect(result.current.detail?.description).toBe('loaded')
+    expect(result.current.detailSaving).toBe(false)
+    expect(callbacks.updateSearchResult).not.toHaveBeenCalled()
+    expect(callbacks.refreshCollection).not.toHaveBeenCalled()
   })
 
-  it('deleteMeme sets detailError when the API responds with !ok', async () => {
+  it('deleteMeme calls DELETE, closes the dialog, and updates the gallery and the search results', async () => {
+    const deletion = deferred()
     global.fetch
-      .mockResolvedValueOnce(makeResponse({ id: 6, description: 'loaded' }))
-      .mockResolvedValueOnce(makeResponse({ detail: 'Delete blocked.' }, false))
-
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById: vi.fn(), refreshCollection: vi.fn() })
-    )
+      .mockResolvedValueOnce(makeResponse({ id: 5, description: 'loaded' }))
+      .mockImplementationOnce(() => deletion.promise)
+    const { result, callbacks } = renderDetailModal()
+    await open(result, 5)
 
     act(() => {
-      result.current.openDetail({ id: 6, description: 'preview' })
+      result.current.deleteMeme(5)
     })
-    await waitFor(() => {
-      expect(result.current.detailId).toBe(6)
-    })
+    expect(global.fetch).toHaveBeenLastCalledWith('/api/memes/5', { method: 'DELETE' })
+    expect(result.current.detailSaving).toBe(true)
 
     await act(async () => {
-      await result.current.deleteMeme(6)
+      deletion.resolve(makeResponse({ deleted: true }))
     })
-
-    expect(result.current.detailError).toBe('Delete blocked.')
+    expect(result.current.detailId).toBeNull()
+    expect(result.current.detailSaving).toBe(false)
+    expect(callbacks.removePendingById).toHaveBeenCalledWith(5)
+    expect(callbacks.removeSearchResult).toHaveBeenCalledWith(5)
+    expect(callbacks.refreshCollection).toHaveBeenCalledTimes(1)
   })
 
   it.each([
-    ['the API gives no detail', () => makeResponse({}, false)],
-    ['the request fails without a message', () => Promise.reject({})]
-  ])('deleteMeme keeps the meme open with a message when %s', async (_case, deleteResponse) => {
+    ['the API detail', () => makeResponse({ detail: 'Delete blocked.' }, false), 'Delete blocked.'],
+    ['a default for a response without a message', () => makeResponse({}, false), 'Delete failed.'],
+    ['a default for an error page that is not JSON', () => makeHtmlResponse(), 'Delete failed.'],
+    ['a default for an error without a message', () => Promise.reject({}), 'Delete failed.']
+  ])('deleteMeme keeps the meme open and reports a failure with %s', async (_case, response, message) => {
     global.fetch
       .mockResolvedValueOnce(makeResponse({ id: 6, description: 'loaded' }))
-      .mockImplementationOnce(deleteResponse)
-    const refreshCollection = vi.fn()
-
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById: vi.fn(), refreshCollection })
-    )
-    await act(async () => {
-      result.current.openDetail({ id: 6, description: 'preview' })
-    })
+      .mockImplementationOnce(response)
+    const { result, callbacks } = renderDetailModal()
+    await open(result, 6)
 
     await act(async () => {
       await result.current.deleteMeme(6)
     })
 
-    expect(result.current.detailError).toBe('Delete failed.')
+    expect(result.current.detailError).toBe(message)
     expect(result.current.detailId).toBe(6)
-    expect(refreshCollection).not.toHaveBeenCalled()
+    expect(result.current.detailSaving).toBe(false)
+    expect(callbacks.removeSearchResult).not.toHaveBeenCalled()
+    expect(callbacks.refreshCollection).not.toHaveBeenCalled()
   })
 
-  it('loadDetail ignores stale responses when detailId changes before the fetch resolves', async () => {
-    const firstFetch = deferred()
+  describe.each([
+    ['save', (result) => result.current.saveMemeDetails({}).catch(() => {}), 'updateSearchResult'],
+    ['delete', (result) => result.current.deleteMeme(1), 'removeSearchResult']
+  ])('a %s that ends late', (_action, start, searchCallback) => {
+    /** Open the first meme, start the action, and return a way to answer its request. */
+    async function startAction() {
+      const request = deferred()
+      global.fetch
+        .mockResolvedValueOnce(makeResponse({ id: 1, description: 'first' }))
+        .mockImplementationOnce(() => request.promise)
+      const rendered = renderDetailModal()
+      await open(rendered.result, 1)
+      act(() => {
+        start(rendered.result)
+      })
+      return { ...rendered, request }
+    }
+
+    it.each([
+      ['success', makeResponse({ id: 1, description: 'late' }), 1],
+      ['failure', makeResponse({ detail: 'Late failure.' }, false), 0]
+    ])('leaves another open meme alone after a %s', async (_case, response, updates) => {
+      const { result, callbacks, request } = await startAction()
+      global.fetch
+        .mockResolvedValueOnce(makeResponse({ id: 2, description: 'second' }))
+        .mockImplementationOnce(() => new Promise(() => {}))
+      act(() => {
+        result.current.closeDetail()
+      })
+      await open(result, 2)
+      act(() => {
+        result.current.saveMemeDetails({})
+      })
+
+      await act(async () => {
+        request.resolve(response)
+      })
+
+      expect(result.current.detailId).toBe(2)
+      expect(result.current.detail).toEqual({ id: 2, description: 'second' })
+      expect(result.current.detailError).toBe('')
+      expect(result.current.detailSaving).toBe(true)
+      expect(callbacks[searchCallback]).toHaveBeenCalledTimes(updates)
+      expect(callbacks.refreshCollection).toHaveBeenCalledTimes(updates)
+    })
+
+    it('leaves a closed dialog closed', async () => {
+      const { result, request } = await startAction()
+      act(() => {
+        result.current.closeDetail()
+      })
+
+      await act(async () => {
+        request.resolve(makeResponse({ id: 1, description: 'late' }))
+      })
+
+      expect(result.current.detailId).toBeNull()
+      expect(result.current.detail).toBeNull()
+    })
+  })
+
+  it('openDetail leaves the saving state of the previous meme behind', async () => {
     global.fetch
-      .mockImplementationOnce(() => firstFetch.promise)
-      .mockResolvedValueOnce(makeResponse({ id: 8, description: 'second loaded' }))
-
-    const { result } = renderHook(() =>
-      useDetailModal({ removePendingById: vi.fn(), refreshCollection: vi.fn() })
-    )
-
-    await act(async () => {
-      result.current.openDetail({ id: 7, description: 'first preview' })
-    })
-    await act(async () => {
-      result.current.openDetail({ id: 8, description: 'second preview' })
-    })
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
+      .mockResolvedValueOnce(makeResponse({ id: 1 }))
+      .mockImplementationOnce(() => new Promise(() => {}))
+      .mockResolvedValueOnce(makeResponse({ id: 2 }))
+    const { result } = renderDetailModal()
+    await open(result, 1)
+    act(() => {
+      result.current.saveMemeDetails({})
     })
 
-    expect(result.current.detail?.description).toBe('second loaded')
-    expect(result.current.detailId).toBe(8)
+    await open(result, 2)
 
-    firstFetch.resolve(makeResponse({ id: 7, description: 'stale first' }))
-    await act(async () => {
-      await Promise.resolve()
-      await Promise.resolve()
-      await Promise.resolve()
-    })
-
-    expect(result.current.detail?.description).toBe('second loaded')
+    expect(result.current.detailSaving).toBe(false)
   })
 })

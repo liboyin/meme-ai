@@ -279,6 +279,30 @@ describe('MemeDetailModal', () => {
     expect(screen.getByText('Delete meme')).toBeTruthy()
   })
 
+  it('blocks every delete button while a request is in flight', () => {
+    const show = (detailSaving) =>
+      createElement(MemeDetailModal, {
+        detailId: 9,
+        detail: { filename: 'focus.png', tags: [] },
+        detailLoading: false,
+        detailSaving,
+        detailError: '',
+        onClose: vi.fn(),
+        onSave: vi.fn(),
+        onDelete: vi.fn()
+      })
+    const { rerender } = render(show(true))
+    expect(screen.getByText('Delete meme').disabled).toBe(true)
+
+    rerender(show(false))
+    fireEvent.click(screen.getByText('Delete meme'))
+    expect(screen.getByText('Delete permanently').disabled).toBe(false)
+
+    rerender(show(true))
+    expect(screen.getByText('Delete permanently').disabled).toBe(true)
+    expect(screen.getByText('Keep meme').disabled).toBe(true)
+  })
+
   it('closes when the Escape key is pressed', () => {
     const onClose = vi.fn()
 

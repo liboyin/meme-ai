@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import readJson from '../readJson'
 
 const POLL_INTERVAL_MS = 3000
 
@@ -14,7 +15,7 @@ export default function usePendingPolling({ onPendingChanged }) {
   const [pollingActive, setPollingActive] = useState(false)
   const pendingItemsRef = useRef([])
   const pendingSnapshotRef = useRef('')
-  const bootstrappedRef = useRef(false)
+  const uploadCountRef = useRef(0)
 
   /**
    * Store pending items in state and in a ref for interval callbacks.
@@ -32,11 +33,8 @@ export default function usePendingPolling({ onPendingChanged }) {
     async function primePendingStatus() {
       try {
         const response = await fetch('/api/memes/pending')
-        const data = await response.json()
-        if (!response.ok || cancelled) {
-          return
-        }
-        if (bootstrappedRef.current) {
+        const data = await readJson(response)
+        if (cancelled || uploadCountRef.current > 0) {
           return
         }
         const items = data.items || []
@@ -46,9 +44,7 @@ export default function usePendingPolling({ onPendingChanged }) {
           setPollingActive(true)
         }
       } catch {
-        if (!cancelled) {
-          setPendingItems([])
-        }
+        // Nothing is known yet, unless an upload added its files meanwhile. Keep them, because polling follows.
       }
     }
 
@@ -67,11 +63,13 @@ export default function usePendingPolling({ onPendingChanged }) {
     let cancelled = false
 
     async function pollPendingStatus() {
+      const uploadCount = uploadCountRef.current
       try {
         const response = await fetch('/api/memes/pending')
-        const data = await response.json()
-        if (!response.ok || cancelled) {
-          throw new Error('Polling failed.')
+        const data = await readJson(response)
+        // A response from before an upload does not list the new files. The next poll does.
+        if (cancelled || uploadCountRef.current !== uploadCount) {
+          return
         }
 
         const items = data.items || []
@@ -106,11 +104,21 @@ export default function usePendingPolling({ onPendingChanged }) {
     [pendingItems]
   )
 
+  /**
+   * Add the files of an upload to the tracked pending set and start polling.
+   *
+   * The items keep the order of the API, newest first, so that the next poll finds a change only if there is one.
+   *
+   * @param {Array<object>} items - The ID and the analysis status of each new meme.
+   */
   function bootstrapPending(items) {
-    bootstrappedRef.current = true
-    updatePendingItems(items)
+    uploadCountRef.current += 1
+    const newIds = new Set(items.map((item) => item.id))
+    const known = pendingItemsRef.current.filter((item) => !newIds.has(item.id))
+    const merged = [...items, ...known].sort((a, b) => b.id - a.id)
+    updatePendingItems(merged)
     setPollingActive(true)
-    pendingSnapshotRef.current = JSON.stringify(items)
+    pendingSnapshotRef.current = JSON.stringify(merged)
   }
 
   /**

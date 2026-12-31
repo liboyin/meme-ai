@@ -38,7 +38,9 @@ export default function App() {
     searchLoading,
     llmLoading,
     searchError,
-    runAiSearch
+    runAiSearch,
+    updateSearchResult,
+    removeSearchResult
   } = useSearch()
 
   const {
@@ -69,7 +71,7 @@ export default function App() {
     closeDetail,
     saveMemeDetails,
     deleteMeme
-  } = useDetailModal({ removePendingById, refreshCollection })
+  } = useDetailModal({ removePendingById, refreshCollection, updateSearchResult, removeSearchResult })
 
   const [isDragging, setIsDragging] = useState(false)
 

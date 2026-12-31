@@ -169,6 +169,17 @@ button {
   line-height: 1.55;
 }
 
+/* A long word, such as a URL, must not widen the detail dialog. */
+.detailBlock p {
+  overflow-wrap: anywhere;
+}
+
+.cardCopy {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .searchInput {
   width: 100%;
   border: 1px solid rgba(127, 83, 42, 0.2);
@@ -244,7 +255,8 @@ button {
 }
 
 .secondaryButton:disabled,
-.primaryButton:disabled {
+.primaryButton:disabled,
+.dangerButton:disabled {
   opacity: 0.55;
   cursor: not-allowed;
   transform: none;

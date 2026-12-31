@@ -85,7 +85,7 @@ export default function useUpload({ onCreated }) {
         setUploadMessage('No files were uploaded.')
       }
     } catch (error) {
-      setUploadMessage(error.message)
+      setUploadMessage('')
       setUploadErrors([error.message])
       setUploadProgress(0)
     }

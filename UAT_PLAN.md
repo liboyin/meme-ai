@@ -218,8 +218,10 @@ enters `error` status shortly after upload) or inject via repository in a test-o
 #### FS-01 — Results after debounce
 **Pre:** ≥5 analysed memes with distinctive descriptions.
 **Steps:** Type a 2-word query (~10 characters). Observe network tab.
-**Assert:** Number of `GET /api/search?mode=fuzzy` requests ≤ 2 over the typing
-window (debounce of 300 ms is respected). Final response populates the grid.
+
+**Assert:**
+- No `GET /api/search?q=...` request fires while the pauses between the keys stay below 300 ms.
+- After the last key, exactly one request fires for the final query, and its response populates the grid. No second request follows within 1 s.
 
 #### FS-02 — Clearing input returns to gallery
 **Steps:** Delete all search text.
@@ -304,8 +306,8 @@ message (not a raw JSON blob).
 
 #### RO-01 — Very long metadata strings render safely
 **Steps:** Save a description of 10 000 characters.
-**Assert:** PUT succeeds; modal wraps text without horizontal overflow; grid
-card truncates to one-line preview.
+
+**Assert:** The PUT succeeds. The modal wraps the text without horizontal overflow, also for a single word of that length. The grid card shows a one-line preview that ends in an ellipsis.
 
 #### RO-02 — Unicode in fields
 **Steps:** Save tags `["🎭","反應","emoji tag"]`.
