@@ -11,7 +11,7 @@ from fastapi import Depends, FastAPI, File, HTTPException, Query, Request, Uploa
 from fastapi.concurrency import run_in_threadpool
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse, Response
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 
 from .config import get_settings
 from .database import SessionLocal
@@ -75,87 +75,74 @@ def llm_unavailable_response() -> JSONResponse:
     )
 
 
-def validate_image_bytes(*, filename: str | None, mime_type: str | None, data: bytes) -> str:
-    """Validate uploaded image bytes for size, format, and animation.
+def decode_upload(*, filename: str, data: bytes) -> tuple[str, Image.Image]:
+    """Validate uploaded image bytes, and return the image with its pixels decoded.
+
+    Pillow's detected format is the ground truth. The content type that the client declares plays no role, so a
+    valid image sent as application/octet-stream is still accepted.
 
     Args:
         filename: Original filename for error messages.
-        mime_type: Declared MIME type. Deliberately ignored: Pillow's detected
-            format is the ground truth, so a valid image sent with a wrong or
-            generic content type (e.g. application/octet-stream) is still
-            accepted.
         data: Raw image bytes.
 
     Returns:
-        The detected MIME type string.
+        Tuple of (detected MIME type, decoded image).
 
     Raises:
-        HTTPException: On invalid size (413), or on an unsupported format,
-            oversized/decompression-bomb image, or animation (415).
+        HTTPException: On invalid size (413), or on an unsupported format, a damaged or oversized image, or
+            animation (415).
     """
     if len(data) > MAX_FILE_BYTES:
-        raise HTTPException(status_code=413, detail=f"File too large: {filename or 'upload'}")
+        raise HTTPException(status_code=413, detail=f"File too large: {filename}")
 
+    # Untrusted data reaches only the parsers of the allowed formats.
+    formats = tuple(ALLOWED_MIME)
     try:
-        with Image.open(BytesIO(data)) as image:
-            detected_format = image.format
-            image.verify()
-    except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
-        raise HTTPException(status_code=415, detail=f"Unsupported file type: {filename or 'upload'}") from exc
+        with Image.open(BytesIO(data), formats=formats) as unverified:
+            unverified.verify()
+        # verify() leaves an image that cannot be decoded, so the data is opened again.
+        image = Image.open(BytesIO(data), formats=formats)
+        # The JPEG parser reports a file with several pictures as MPO, which is not an allowed format.
+        mime_type = ALLOWED_MIME.get(image.format or "")
+        is_animated = getattr(image, "is_animated", False)
+        if mime_type and not is_animated:
+            image.load()
+    except (Image.DecompressionBombError, OSError, SyntaxError, ValueError) as exc:
+        raise HTTPException(status_code=415, detail=f"Unsupported file type: {filename}") from exc
 
-    try:
-        with Image.open(BytesIO(data)) as image:
-            frame_count = getattr(image, "n_frames", 1)
-            is_animated = bool(getattr(image, "is_animated", False) or frame_count > 1)
-    except (UnidentifiedImageError, Image.DecompressionBombError) as exc:
-        raise HTTPException(status_code=415, detail=f"Unsupported file type: {filename or 'upload'}") from exc
-
-    if detected_format not in ALLOWED_MIME:
-        raise HTTPException(status_code=415, detail=f"Unsupported file type: {filename or 'upload'}")
+    if mime_type is None:
+        raise HTTPException(status_code=415, detail=f"Unsupported file type: {filename}")
     if is_animated:
-        raise HTTPException(
-            status_code=415,
-            detail=f"Animated images are not supported: {filename or 'upload'}",
-        )
-
-    return ALLOWED_MIME[detected_format]
+        raise HTTPException(status_code=415, detail=f"Animated images are not supported: {filename}")
+    return mime_type, image
 
 
-def compute_image_phash(data: bytes) -> str:
-    """Compute the perceptual hash of an image.
-
-    Args:
-        data: Raw image bytes.
-
-    Returns:
-        Hex string of the perceptual hash.
-    """
-    with Image.open(BytesIO(data)) as image:
-        return str(imagehash.phash(image))
+def compute_image_phash(image: Image.Image) -> str:
+    """Compute the perceptual hash of an image, as a hex string."""
+    return str(imagehash.phash(image))
 
 
-def generate_thumbnail(data: bytes) -> bytes:
-    """Produce a small WEBP thumbnail from raw image bytes.
+def generate_thumbnail(image: Image.Image) -> bytes:
+    """Produce a small WEBP thumbnail of an image.
 
     The image is scaled down (never up) to fit within a THUMBNAIL_MAX_SIZE box
     while preserving aspect ratio and any transparency.
 
     Args:
-        data: Raw image bytes.
+        image: The decoded image, which is not changed.
 
     Returns:
         Encoded WEBP thumbnail bytes.
     """
-    with Image.open(BytesIO(data)) as image:
-        has_alpha = image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info)
-        converted = image.convert("RGBA" if has_alpha else "RGB")
-        converted.thumbnail((THUMBNAIL_MAX_SIZE, THUMBNAIL_MAX_SIZE))
-        buffer = BytesIO()
-        converted.save(buffer, format="WEBP", quality=80)
-        return buffer.getvalue()
+    has_alpha = image.mode in ("RGBA", "LA") or (image.mode == "P" and "transparency" in image.info)
+    converted = image.convert("RGBA" if has_alpha else "RGB")
+    converted.thumbnail((THUMBNAIL_MAX_SIZE, THUMBNAIL_MAX_SIZE))
+    buffer = BytesIO()
+    converted.save(buffer, format="WEBP", quality=80)
+    return buffer.getvalue()
 
 
-def prepare_upload(*, filename: str | None, mime_type: str | None, data: bytes) -> tuple[str, str, str, bytes]:
+def prepare_upload(*, filename: str, data: bytes) -> tuple[str, str, str, bytes]:
     """Validate image bytes and derive its content type, sha256, phash, and thumbnail.
 
     Bundles the CPU-bound decode/hash/resize pipeline so the caller can run it
@@ -163,7 +150,6 @@ def prepare_upload(*, filename: str | None, mime_type: str | None, data: bytes) 
 
     Args:
         filename: Original filename for error messages.
-        mime_type: Declared MIME type (ignored; see ``validate_image_bytes``).
         data: Raw image bytes.
 
     Returns:
@@ -171,13 +157,10 @@ def prepare_upload(*, filename: str | None, mime_type: str | None, data: bytes) 
         WEBP thumbnail bytes).
 
     Raises:
-        HTTPException: On invalid size, format, decompression bomb, or animation.
+        HTTPException: If ``decode_upload`` rejects the image.
     """
-    detected_mime_type = validate_image_bytes(filename=filename, mime_type=mime_type, data=data)
-    sha256 = hashlib.sha256(data).hexdigest()
-    phash = compute_image_phash(data)
-    thumbnail = generate_thumbnail(data)
-    return detected_mime_type, sha256, phash, thumbnail
+    mime_type, image = decode_upload(filename=filename, data=data)
+    return mime_type, hashlib.sha256(data).hexdigest(), compute_image_phash(image), generate_thumbnail(image)
 
 
 def cacheable_image_response(*, request: Request, content: bytes, media_type: str, sha256: str) -> Response:
@@ -242,7 +225,7 @@ async def upload_memes(
         try:
             # Reject oversized uploads from the multipart-declared size before
             # buffering the whole body into RAM. len(data) is still checked in
-            # validate_image_bytes as a backstop when size is unavailable.
+            # decode_upload as a backstop when size is unavailable.
             if file.size is not None and file.size > MAX_FILE_BYTES:
                 raise HTTPException(status_code=413, detail=f"File too large: {display_name}")
             data = await file.read()
@@ -252,10 +235,9 @@ async def upload_memes(
             detected_mime_type, sha256, phash, thumbnail = await run_in_threadpool(
                 prepare_upload,
                 filename=display_name,
-                mime_type=file.content_type,
                 data=data,
             )
-            meme = repo.create_meme(
+            meme_id = repo.create_meme(
                 filename=display_name,
                 mime_type=detected_mime_type,
                 sha256=sha256,
@@ -265,7 +247,7 @@ async def upload_memes(
                 analysis_status="pending",
                 thumbnail_data=thumbnail,
             )
-            items.append({"filename": display_name, "status": "created", "id": meme.id})
+            items.append({"filename": display_name, "status": "created", "id": meme_id})
         except DuplicateMemeError as exc:
             if single_file_request:
                 raise HTTPException(status_code=409, detail=str(exc)) from exc

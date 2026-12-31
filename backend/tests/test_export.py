@@ -37,7 +37,7 @@ def add_meme(modules, image_data, **fields):
         **fields,
     }
     with closing(modules.database.SessionLocal()) as db:
-        return modules.repository.MemeRepository(db).create_meme(**values).id
+        return modules.repository.MemeRepository(db).create_meme(**values)
 
 
 def dump_library(modules):

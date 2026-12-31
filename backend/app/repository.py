@@ -31,10 +31,9 @@ _METADATA_COLUMNS = (
 class DuplicateMemeError(ValueError):
     """Raised when inserting a meme whose sha256 already exists."""
 
-    def __init__(self, sha256: str, *, existing_id: int | None = None):
-        """Initialise the error with the duplicate sha256 digest and optional existing ID."""
+    def __init__(self, sha256: str):
+        """Initialise the error with the duplicate sha256 digest."""
         self.sha256 = sha256
-        self.existing_id = existing_id
         super().__init__("A meme with the same sha256 already exists.")
 
 
@@ -63,13 +62,6 @@ class MemeRepository:
         """
         return MemeMetadata(**dict(row))
 
-    def get_by_sha256(self, sha256: str) -> Meme | None:
-        """Fetch a meme by its sha256 hash, or None if not found."""
-        row = self.db.execute("SELECT * FROM memes WHERE sha256 = ?", (sha256,)).fetchone()
-        if row is None:
-            return None
-        return self._row_to_meme(row)
-
     def create_meme(
         self,
         *,
@@ -87,8 +79,8 @@ class MemeRepository:
         analysis_status: str = "pending",
         analysis_error: str | None = None,
         thumbnail_data: bytes | None = None,
-    ) -> Meme:
-        """Insert a new meme row and return the created Meme.
+    ) -> int:
+        """Insert a new meme row, without reading its image back.
 
         Args:
             filename: Original upload filename.
@@ -107,7 +99,7 @@ class MemeRepository:
             thumbnail_data: Optional WEBP thumbnail bytes.
 
         Returns:
-            The newly created Meme.
+            The ID of the new meme.
 
         Raises:
             DuplicateMemeError: If a meme with the same sha256 already exists.
@@ -152,20 +144,13 @@ class MemeRepository:
             )
         except sqlite3.IntegrityError as exc:
             if exc.sqlite_errorcode == sqlite3.SQLITE_CONSTRAINT_UNIQUE:
-                existing = self.get_by_sha256(sha256)
-                raise DuplicateMemeError(
-                    sha256,
-                    existing_id=existing.id if existing is not None else None,
-                ) from exc
+                raise DuplicateMemeError(sha256) from exc
             raise
         self.db.commit()
         row_id = cursor.lastrowid
         if row_id is None:
             raise RuntimeError("SQLite did not return a row id for the new meme.")
-        meme = self.get_full(row_id)
-        if meme is None:
-            raise RuntimeError("Failed to load newly created meme.")
-        return meme
+        return row_id
 
     def get_full(self, meme_id: int) -> Meme | None:
         """Fetch a meme by ID including image_data, or None if not found."""

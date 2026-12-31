@@ -10,7 +10,7 @@ from types import SimpleNamespace
 
 import pytest
 from fastapi import HTTPException
-from PIL import Image, UnidentifiedImageError
+from PIL import Image
 
 
 def image_bytes_with_phash(modules, format_name="PNG", color=(255, 0, 0)):
@@ -19,7 +19,7 @@ def image_bytes_with_phash(modules, format_name="PNG", color=(255, 0, 0)):
     buffer = BytesIO()
     image.save(buffer, format=format_name)
     raw = buffer.getvalue()
-    return raw, modules.main.compute_image_phash(raw)
+    return raw, modules.main.compute_image_phash(image)
 
 
 def fake_response(content):
@@ -29,32 +29,23 @@ def fake_response(content):
     )
 
 
-class FakeImageContext:
-    def __init__(self, *, format_name="PNG", is_animated=False, frame_count=1):
-        self.format = format_name
-        self.is_animated = is_animated
-        self.n_frames = frame_count
-
-    def verify(self):
-        return None
-
-    def __enter__(self):
-        return self
-
-    def __exit__(self, exc_type, exc, tb):
-        return False
+def encode_image(format_name, *frames, **options):
+    """Return the bytes of a real image file, which is animated if it has several frames."""
+    buffer = BytesIO()
+    several = {"save_all": True, "append_images": frames[1:]} if len(frames) > 1 else {}
+    frames[0].save(buffer, format=format_name, **several, **options)
+    return buffer.getvalue()
 
 
-def install_image_open(monkeypatch, main_module, *entries):
-    queue = list(entries)
+def png_chunk(kind, body):
+    """Return one chunk of a PNG file, with a correct checksum."""
+    return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
 
-    def fake_open(_stream):
-        item = queue.pop(0)
-        if isinstance(item, BaseException):
-            raise item
-        return item
 
-    monkeypatch.setattr(main_module.Image, "open", fake_open)
+# The noise keeps the compressed pixels long enough to damage them in the middle.
+PICTURE = Image.effect_noise((96, 64), 60).convert("RGB")
+FRAMES = (PICTURE, PICTURE.rotate(180))
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
 
 
 def test_settings_ignore_the_dotenv_file_under_test(monkeypatch, tmp_path, load_test_modules):
@@ -67,141 +58,113 @@ def test_settings_ignore_the_dotenv_file_under_test(monkeypatch, tmp_path, load_
     assert config.Settings().openai_model == config.Settings.model_fields["openai_model"].default
 
 
-def test_validate_image_bytes_rejects_bad_size_format_and_animation(monkeypatch, load_test_modules, image_bytes):
-    """Covers size, format, animation, and MIME-mismatch rejection paths in validate_image_bytes."""
-    modules = load_test_modules()
-    main = modules.main
-
-    assert (
-        main.validate_image_bytes(
-            filename="ok.png",
-            mime_type="image/png",
-            data=image_bytes(),
-        )
-        == "image/png"
-    )
-
-    with pytest.raises(HTTPException) as too_large:
-        main.validate_image_bytes(
-            filename="huge.png",
-            mime_type="image/png",
-            data=b"x" * (main.MAX_FILE_BYTES + 1),
-        )
-    assert too_large.value.status_code == 413
-
-    install_image_open(
-        monkeypatch,
-        main,
-        UnidentifiedImageError("bad first open"),
-    )
-    with pytest.raises(HTTPException) as invalid_first_pass:
-        main.validate_image_bytes(filename="bad.bin", mime_type="image/png", data=b"data")
-    assert invalid_first_pass.value.status_code == 415
-
-    install_image_open(
-        monkeypatch,
-        main,
-        FakeImageContext(format_name="PNG"),
-        UnidentifiedImageError("bad second open"),
-    )
-    with pytest.raises(HTTPException) as invalid_second_pass:
-        main.validate_image_bytes(filename="bad.png", mime_type="image/png", data=b"data")
-    assert invalid_second_pass.value.status_code == 415
-
-    install_image_open(
-        monkeypatch,
-        main,
-        FakeImageContext(format_name="GIF"),
-        FakeImageContext(format_name="GIF"),
-    )
-    with pytest.raises(HTTPException) as unsupported_type:
-        main.validate_image_bytes(filename="bad.gif", mime_type="image/gif", data=b"data")
-    assert unsupported_type.value.status_code == 415
-
-    install_image_open(
-        monkeypatch,
-        main,
-        FakeImageContext(format_name="WEBP"),
-        FakeImageContext(format_name="WEBP", is_animated=True, frame_count=2),
-    )
-    with pytest.raises(HTTPException) as animated:
-        main.validate_image_bytes(filename="anim.webp", mime_type="image/webp", data=b"data")
-    assert animated.value.status_code == 415
-
-    # MIME type reported by the client is ignored — Pillow's detection is the ground truth.
-    # A WEBP file sent with application/octet-stream must be accepted (regression guard for
-    # the UP-03 UAT finding where curl didn't send image/webp).
-    install_image_open(
-        monkeypatch,
-        main,
-        FakeImageContext(format_name="WEBP"),
-        FakeImageContext(format_name="WEBP"),
-    )
-    result = main.validate_image_bytes(
-        filename="valid.webp",
-        mime_type="application/octet-stream",
-        data=b"data",
-    )
-    assert result == "image/webp"
-
-
-def test_validate_image_bytes_rejects_decompression_bomb(monkeypatch, load_test_modules):
-    """A pixel-bomb image that Pillow refuses to decode returns 415, not an uncaught 500."""
-    modules = load_test_modules()
-    main = modules.main
-
-    install_image_open(
-        monkeypatch,
-        main,
-        Image.DecompressionBombError("image would exceed the pixel limit"),
-    )
-    with pytest.raises(HTTPException) as bomb:
-        main.validate_image_bytes(filename="bomb.png", mime_type="image/png", data=b"data")
-    assert bomb.value.status_code == 415
-
-
-def test_validate_image_bytes_rejects_real_files_through_pillow(load_test_modules):
-    """The other validation tests fake Pillow, so only real files show that an upgrade still detects each case."""
+def test_decode_upload_rejects_an_oversized_file(load_test_modules):
+    """The size limit protects memory, so even a valid image over it is refused as too large."""
     main = load_test_modules().main
-    frames = [Image.new("RGB", (32, 24), color) for color in ("red", "blue")]
-    gif, animated_webp = BytesIO(), BytesIO()
-    frames[0].save(gif, format="GIF")
-    frames[0].save(animated_webp, format="WEBP", save_all=True, append_images=frames[1:])
+    at_limit = encode_image("PNG", PICTURE).ljust(main.MAX_FILE_BYTES, b"\0")
 
-    def png_chunk(kind, body):
-        return struct.pack(">I", len(body)) + kind + body + struct.pack(">I", zlib.crc32(kind + body))
+    assert main.decode_upload(filename="limit.png", data=at_limit)[0] == "image/png"
+    with pytest.raises(HTTPException) as rejected:
+        main.decode_upload(filename="huge.png", data=at_limit + b"\0")
+    assert (rejected.value.status_code, rejected.value.detail) == (413, "File too large: huge.png")
 
+
+@pytest.mark.parametrize(
+    ("format_name", "mime_type"), [("PNG", "image/png"), ("JPEG", "image/jpeg"), ("WEBP", "image/webp")]
+)
+def test_decode_upload_returns_the_detected_type_and_the_decoded_image(format_name, mime_type, load_test_modules):
+    """The stored type comes from the bytes, because a client can declare a wrong one."""
+    detected, image = load_test_modules().main.decode_upload(
+        filename="misnamed.bin", data=encode_image(format_name, PICTURE)
+    )
+
+    assert detected == mime_type
+    assert image.size == PICTURE.size
+
+
+@pytest.mark.parametrize("format_name", ["GIF", "BMP", "TIFF", "MPO"])
+def test_decode_upload_rejects_other_formats(format_name, load_test_modules):
+    """Only PNG, JPEG, and WEBP are allowed. Pillow's JPEG parser also opens MPO, which holds several pictures."""
+    main = load_test_modules().main
+    data = encode_image(format_name, *(FRAMES if format_name == "MPO" else FRAMES[:1]))
+
+    with pytest.raises(HTTPException) as rejected:
+        main.decode_upload(filename="other.png", data=data)
+    assert (rejected.value.status_code, rejected.value.detail) == (415, "Unsupported file type: other.png")
+
+
+def test_decode_upload_keeps_untrusted_data_from_other_parsers(monkeypatch, load_test_modules):
+    """Each parser of Pillow is a target for a crafted file, so a rejected format must not reach its own."""
+    main = load_test_modules().main
+    Image.init()
+    parsed = []
+
+    def record(*args):
+        parsed.append(args)
+        raise SyntaxError("not opened")
+
+    monkeypatch.setitem(Image.OPEN, "GIF", (record, Image.OPEN["GIF"][1]))
+    with pytest.raises(HTTPException):
+        main.decode_upload(filename="other.gif", data=encode_image("GIF", PICTURE))
+    assert parsed == []
+
+
+@pytest.mark.parametrize("format_name", ["PNG", "WEBP"])
+def test_decode_upload_rejects_animation(format_name, load_test_modules):
+    """An allowed format can still hold an animation, and its message must name the real reason."""
+    with pytest.raises(HTTPException) as rejected:
+        load_test_modules().main.decode_upload(filename="moving", data=encode_image(format_name, *FRAMES))
+    assert (rejected.value.status_code, rejected.value.detail) == (415, "Animated images are not supported: moving")
+
+
+def test_decode_upload_rejects_a_decompression_bomb(load_test_modules):
+    """A small file can claim a huge image, which must be refused before its pixels fill the memory."""
+    main = load_test_modules().main
     # A complete black image of 400 megapixels with 1 bit per pixel. Only the pixel limit can reject it.
     side = 20_000
     header = struct.pack(">IIBBBBB", side, side, 1, 0, 0, 0, 0)
     pixels = zlib.compress(bytes((1 + side // 8) * side))
-    bomb = b"\x89PNG\r\n\x1a\n" + png_chunk(b"IHDR", header) + png_chunk(b"IDAT", pixels) + png_chunk(b"IEND", b"")
+    bomb = PNG_SIGNATURE + png_chunk(b"IHDR", header) + png_chunk(b"IDAT", pixels) + png_chunk(b"IEND", b"")
     assert len(bomb) < main.MAX_FILE_BYTES
 
-    for name, data in {"gif": gif.getvalue(), "animated": animated_webp.getvalue(), "bomb": bomb}.items():
-        with pytest.raises(HTTPException) as rejected:
-            main.validate_image_bytes(filename=name, mime_type="image/png", data=data)
-        assert rejected.value.status_code == 415, name
+    with pytest.raises(HTTPException) as rejected:
+        main.decode_upload(filename="bomb.png", data=bomb)
+    assert rejected.value.status_code == 415
+
+
+def damaged_images():
+    """Return damaged files for which Pillow raises different errors, in different steps."""
+    png, jpeg, webp = (encode_image(format_name, PICTURE) for format_name in ("PNG", "JPEG", "WEBP"))
+    half = len(png) // 2
+    return {
+        "png cut off": png[:half],
+        "png with changed pixels": png[:half] + bytes([png[half] ^ 1]) + png[half + 1 :],
+        "png with a short header": PNG_SIGNATURE + png_chunk(b"IHDR", b"\0" * 5),
+        "jpeg cut off": jpeg[: len(jpeg) // 2],
+        "webp cut off": webp[: len(webp) // 2],
+        "empty": b"",
+    }
+
+
+@pytest.mark.parametrize("damage", damaged_images())
+def test_decode_upload_rejects_a_damaged_image(damage, load_test_modules):
+    """An error that escapes here becomes a 500 response, and it loses the rest of a batch."""
+    with pytest.raises(HTTPException) as rejected:
+        load_test_modules().main.decode_upload(filename="damaged", data=damaged_images()[damage])
+    assert (rejected.value.status_code, rejected.value.detail) == (415, "Unsupported file type: damaged")
 
 
 def test_generate_thumbnail_downsizes_to_webp_preserving_aspect_and_alpha(load_test_modules):
     """generate_thumbnail returns a WEBP scaled into the max box, keeping aspect ratio and alpha."""
-    modules = load_test_modules()
-    main = modules.main
+    main = load_test_modules().main
 
-    wide = Image.new("RGB", (1000, 500), (10, 20, 30))
-    wide_buffer = BytesIO()
-    wide.save(wide_buffer, format="PNG")
-    wide_thumb = main.generate_thumbnail(wide_buffer.getvalue())
+    wide_thumb = main.generate_thumbnail(Image.new("RGB", (1000, 500), (10, 20, 30)))
     with Image.open(BytesIO(wide_thumb)) as thumb:
         assert thumb.format == "WEBP"
         # 1000x500 scaled so the longest side is THUMBNAIL_MAX_SIZE keeps the 2:1 ratio.
         assert thumb.size == (main.THUMBNAIL_MAX_SIZE, main.THUMBNAIL_MAX_SIZE // 2)
 
-    transparent = Image.new("RGBA", (400, 400), (10, 20, 30, 128))
-    transparent_buffer = BytesIO()
-    transparent.save(transparent_buffer, format="PNG")
-    transparent_thumb = main.generate_thumbnail(transparent_buffer.getvalue())
+    transparent_thumb = main.generate_thumbnail(Image.new("RGBA", (400, 400), (10, 20, 30, 128)))
     with Image.open(BytesIO(transparent_thumb)) as thumb:
         assert thumb.mode == "RGBA"
 
@@ -218,23 +181,20 @@ def test_parse_tags_handles_json_lists_and_invalid_values(load_test_modules):
     assert models.parse_tags(123) == []
 
 
-def test_repository_edge_cases(load_test_modules, image_bytes):
-    """Covers no-op operations and that metadata/search queries return MemeMetadata rows."""
+@pytest.fixture
+def seeded_repository(load_test_modules):
+    """Yield a repository with an analysed meme, whose ID is 1, and a pending meme, whose ID is 2."""
     modules = load_test_modules()
     modules.init_db.init_db()
-
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
-    created_bytes, created_phash = image_bytes_with_phash(modules)
-    pending_bytes, pending_phash = image_bytes_with_phash(modules, color=(0, 255, 0))
-
-    created = repo.create_meme(
+    repo.create_meme(
         filename="done.png",
         mime_type="image/png",
         sha256="abc123",
-        phash=created_phash,
-        image_data=created_bytes,
-        uploaded_at=datetime.now(UTC).isoformat(),
+        phash="0",
+        image_data=b"done",
+        uploaded_at="2026-01-01T00:00:00+00:00",
         description="already indexed",
         why_funny="because timing",
         references="internet culture",
@@ -246,40 +206,54 @@ def test_repository_edge_cases(load_test_modules, image_bytes):
         filename="pending.png",
         mime_type="image/png",
         sha256="def456",
-        phash=pending_phash,
-        image_data=pending_bytes,
-        uploaded_at=datetime.now(UTC).isoformat(),
+        phash="0",
+        image_data=b"pending",
+        uploaded_at="2026-01-02T00:00:00+00:00",
         analysis_status="pending",
     )
+    yield repo
+    db.close()
 
-    assert repo._build_fts_query("wow wow test") == "wow* OR test*"
-    assert repo.search_fts("!!!") == []
-    assert repo.search_fts("done")[0].id == created.id
-    assert repo.delete(99999) is False
 
-    repo.update_analysis(99999, {"description": "ignored"}, "done")
-    repo.set_error(99999, "ignored")
+def test_repository_ignores_changes_to_an_unknown_meme(seeded_repository):
+    """A late result for a deleted meme must neither fail nor touch another meme."""
+    before = seeded_repository.list_memes(page=1, page_size=10)
 
-    meta_item = repo.get_metadata(created.id)
-    assert meta_item.filename == "done.png"
-    assert meta_item.references == "internet culture"
+    assert seeded_repository.delete(99999) is False
+    seeded_repository.update_analysis(99999, {"description": "ignored"}, "done")
+    seeded_repository.set_error(99999, "ignored")
+
+    assert seeded_repository.list_memes(page=1, page_size=10) == before
+
+
+def test_repository_metadata_queries_return_the_stored_fields(seeded_repository):
+    """The API schemas rely on raw JSON tags and on a rank that only a search fills in."""
+    metadata = seeded_repository.get_metadata(1)
+    assert metadata.filename == "done.png"
+    assert metadata.references == "internet culture"
     # tags stay the raw stored JSON string in the data layer; the schema parses them.
-    assert meta_item.tags == json.dumps(["wow", "test"])
-    assert meta_item.rank is None
+    assert metadata.tags == json.dumps(["wow", "test"])
+    assert metadata.rank is None
 
-    pending_items = repo.pending_statuses()
-    assert pending_items == [{"id": created.id + 1, "analysis_status": "pending"}]
-
-    listed_items, total = repo.list_memes(page=1, page_size=10)
+    listed_items, total = seeded_repository.list_memes(page=1, page_size=10)
     assert total == 2
-    assert listed_items[0].id == created.id + 1
+    assert [item.id for item in listed_items] == [2, 1]
     assert listed_items[1].references == "internet culture"
 
-    fts_item = repo.search_fts("wow", limit=1)[0]
-    assert fts_item.references == "internet culture"
+    assert seeded_repository.pending_statuses() == [{"id": 2, "analysis_status": "pending"}]
+
+
+def test_repository_search_ranks_analysed_memes(seeded_repository):
+    """A search matches word prefixes once each, and it reads no word from punctuation."""
+    assert seeded_repository._build_fts_query("wow wow test") == "wow* OR test*"
+    assert seeded_repository.search_fts("!!!") == []
+
+    found = seeded_repository.search_fts("wow", limit=1)[0]
+    assert found.id == 1
+    assert found.references == "internet culture"
     # search populates the BM25 relevance rank; metadata queries leave it None.
-    assert fts_item.rank is not None
-    db.close()
+    assert found.rank is not None
+    assert [item.id for item in seeded_repository.search_fts("done")] == [1]
 
 
 def test_repository_get_thumbnail_prefers_thumbnail_and_falls_back(load_test_modules, image_bytes):
@@ -291,7 +265,7 @@ def test_repository_get_thumbnail_prefers_thumbnail_and_falls_back(load_test_mod
     repo = modules.repository.MemeRepository(db)
     raw, phash = image_bytes_with_phash(modules)
 
-    with_thumb = repo.create_meme(
+    with_thumb_id = repo.create_meme(
         filename="thumbed.png",
         mime_type="image/png",
         sha256="thumbed",
@@ -301,7 +275,7 @@ def test_repository_get_thumbnail_prefers_thumbnail_and_falls_back(load_test_mod
         analysis_status="done",
         thumbnail_data=b"webp-thumbnail-bytes",
     )
-    legacy = repo.create_meme(
+    legacy_id = repo.create_meme(
         filename="legacy.png",
         mime_type="image/png",
         sha256="legacy",
@@ -311,8 +285,8 @@ def test_repository_get_thumbnail_prefers_thumbnail_and_falls_back(load_test_mod
         analysis_status="done",
     )
 
-    assert repo.get_thumbnail(with_thumb.id) == (b"webp-thumbnail-bytes", "image/webp", "thumbed")
-    assert repo.get_thumbnail(legacy.id) == (raw, "image/png", "legacy")
+    assert repo.get_thumbnail(with_thumb_id) == (b"webp-thumbnail-bytes", "image/webp", "thumbed")
+    assert repo.get_thumbnail(legacy_id) == (raw, "image/png", "legacy")
     assert repo.get_thumbnail(999999) is None
     db.close()
 
@@ -324,7 +298,7 @@ def test_repository_get_thumbnail_handles_a_delete_between_its_reads(load_test_m
 
     db = modules.database.SessionLocal()
     raw, phash = image_bytes_with_phash(modules)
-    meme = modules.repository.MemeRepository(db).create_meme(
+    meme_id = modules.repository.MemeRepository(db).create_meme(
         filename="legacy.png",
         mime_type="image/png",
         sha256="legacy-race",
@@ -339,11 +313,11 @@ def test_repository_get_thumbnail_handles_a_delete_between_its_reads(load_test_m
         def execute(self, sql, params):
             if "image_data" in sql:
                 other = modules.database.SessionLocal()
-                assert modules.repository.MemeRepository(other).delete(meme.id)
+                assert modules.repository.MemeRepository(other).delete(meme_id)
                 other.close()
             return db.execute(sql, params)
 
-    assert modules.repository.MemeRepository(DeletingConnection()).get_thumbnail(meme.id) is None
+    assert modules.repository.MemeRepository(DeletingConnection()).get_thumbnail(meme_id) is None
     db.close()
 
 
@@ -379,19 +353,9 @@ def test_repository_rejects_duplicate_sha256(load_test_modules):
         )
 
     assert str(duplicate.value) == "A meme with the same sha256 already exists."
-    existing = repo.get_by_sha256("same-hash")
-    assert existing is not None
-    assert existing.filename == "first.png"
-    db.close()
-
-
-def test_repository_get_by_sha256_returns_none_for_unknown_hash(load_test_modules):
-    """An unknown hash reads as absent, which is how a caller tells a new image from a duplicate."""
-    modules = load_test_modules()
-    modules.init_db.init_db()
-
-    db = modules.database.SessionLocal()
-    assert modules.repository.MemeRepository(db).get_by_sha256("never-uploaded") is None
+    listed, total = repo.list_memes(page=1, page_size=10)
+    assert total == 1
+    assert repo.get_full(listed[0].id).image_data == first_bytes
     db.close()
 
 
@@ -473,7 +437,7 @@ def test_repository_claim_rolls_back_when_the_lock_update_fails(load_test_module
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
     raw, phash = image_bytes_with_phash(modules)
-    meme = repo.create_meme(
+    meme_id = repo.create_meme(
         filename="queued.png",
         mime_type="image/png",
         sha256="queued",
@@ -499,7 +463,7 @@ def test_repository_claim_rolls_back_when_the_lock_update_fails(load_test_module
     db.execute("DROP TRIGGER fail_claim")
     reclaimed = repo.claim_pending_analysis(**claim)
     assert reclaimed is not None
-    assert reclaimed.id == meme.id
+    assert reclaimed.id == meme_id
     assert reclaimed.analysis_attempts == 1
     db.close()
 
@@ -657,7 +621,7 @@ async def test_analyze_and_store_sets_error_status_on_analysis_failure(monkeypat
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
     raw, phash = image_bytes_with_phash(modules)
-    meme = repo.create_meme(
+    meme_id = repo.create_meme(
         filename="broken.png",
         mime_type="image/png",
         sha256="oops",
@@ -666,6 +630,7 @@ async def test_analyze_and_store_sets_error_status_on_analysis_failure(monkeypat
         uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="pending",
     )
+    meme = repo.get_full(meme_id)
     db.close()
 
     async def boom(*_args, **_kwargs):
@@ -676,7 +641,7 @@ async def test_analyze_and_store_sets_error_status_on_analysis_failure(monkeypat
 
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
-    stored = repo.get_full(meme.id)
+    stored = repo.get_full(meme_id)
     assert stored.analysis_status == "error"
     assert stored.analysis_error == "analysis crashed"
     db.close()
@@ -691,7 +656,7 @@ async def test_analyze_and_store_gives_up_after_max_attempts(monkeypatch, load_t
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
     raw, phash = image_bytes_with_phash(modules)
-    meme = repo.create_meme(
+    meme_id = repo.create_meme(
         filename="poison.png",
         mime_type="image/png",
         sha256="poison",
@@ -702,10 +667,10 @@ async def test_analyze_and_store_gives_up_after_max_attempts(monkeypatch, load_t
     )
     db.execute(
         "UPDATE memes SET analysis_attempts = ? WHERE id = ?",
-        (modules.analysis.MAX_ANALYSIS_ATTEMPTS, meme.id),
+        (modules.analysis.MAX_ANALYSIS_ATTEMPTS, meme_id),
     )
     db.commit()
-    capped_meme = modules.repository.MemeRepository(db).get_full(meme.id)
+    capped_meme = modules.repository.MemeRepository(db).get_full(meme_id)
     db.close()
 
     async def unexpected_call(*_args, **_kwargs):
@@ -716,7 +681,7 @@ async def test_analyze_and_store_gives_up_after_max_attempts(monkeypatch, load_t
 
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
-    stored = repo.get_full(meme.id)
+    stored = repo.get_full(meme_id)
     assert stored.analysis_status == "error"
     assert stored.analysis_error == (
         f"Analysis abandoned after {modules.analysis.MAX_ANALYSIS_ATTEMPTS} attempts."
@@ -733,7 +698,7 @@ async def test_manual_metadata_update_is_not_overwritten_by_late_analysis(monkey
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
     raw, phash = image_bytes_with_phash(modules)
-    meme = repo.create_meme(
+    meme_id = repo.create_meme(
         filename="manual-wins.png",
         mime_type="image/png",
         sha256="manual-wins",
@@ -742,6 +707,7 @@ async def test_manual_metadata_update_is_not_overwritten_by_late_analysis(monkey
         uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="pending",
     )
+    meme = repo.get_full(meme_id)
     db.close()
 
     analysis_started = asyncio.Event()
@@ -766,7 +732,7 @@ async def test_manual_metadata_update_is_not_overwritten_by_late_analysis(monkey
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
     updated = repo.update_search_fields(
-        meme.id,
+        meme_id,
         {
             "description": "User supplied description",
             "why_funny": "User supplied joke",
@@ -782,7 +748,7 @@ async def test_manual_metadata_update_is_not_overwritten_by_late_analysis(monkey
 
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
-    stored = repo.get_full(meme.id)
+    stored = repo.get_full(meme_id)
     assert updated is not None
     assert stored.description == "User supplied description"
     assert stored.why_funny == "User supplied joke"
@@ -814,16 +780,16 @@ async def test_worker_process_pending_batch_claims_and_analyzes_concurrently(loa
     meme_ids = []
     for index, color in enumerate([(255, 0, 0), (0, 255, 0), (0, 0, 255)]):
         raw = image_bytes(color=color)
-        meme = repo.create_meme(
+        meme_id = repo.create_meme(
             filename=f"worker-{index}.png",
             mime_type="image/png",
             sha256=f"worker-hash-{index}",
-            phash=modules.main.compute_image_phash(raw),
+            phash="0",
             image_data=raw,
             uploaded_at=datetime.now(UTC).isoformat(),
             analysis_status="pending",
         )
-        meme_ids.append(meme.id)
+        meme_ids.append(meme_id)
     db.close()
 
     processed = await modules.worker.process_pending_batch(
@@ -1090,7 +1056,7 @@ def test_update_search_fields_marks_errored_meme_as_done(load_test_modules):
     db = modules.database.SessionLocal()
     repo = modules.repository.MemeRepository(db)
     raw, phash = image_bytes_with_phash(modules)
-    meme = repo.create_meme(
+    meme_id = repo.create_meme(
         filename="errored.png",
         mime_type="image/png",
         sha256="errored-hash",
@@ -1100,11 +1066,10 @@ def test_update_search_fields_marks_errored_meme_as_done(load_test_modules):
         analysis_status="error",
         analysis_error="LLM features are unavailable because OPENAI_API_KEY is not configured.",
     )
-    assert meme.analysis_status == "error"
-    assert meme.analysis_error is not None
+    assert repo.get_metadata(meme_id).analysis_status == "error"
 
     updated = repo.update_search_fields(
-        meme.id,
+        meme_id,
         {
             "description": "User-provided description",
             "why_funny": "User explanation",

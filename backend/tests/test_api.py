@@ -2,7 +2,9 @@ import asyncio
 import hashlib
 from datetime import UTC, datetime
 
+import pytest
 from fastapi.testclient import TestClient
+from PIL import Image
 
 
 def get_meme_with_status(client, meme_id, expected_status):
@@ -126,6 +128,32 @@ def test_multi_upload_allows_partial_success(load_test_modules, image_bytes):
     assert items[0]["status"] == "created"
     assert items[1]["status"] == "error"
     assert "Unsupported file type" in items[1]["error"]
+
+
+@pytest.mark.parametrize("format_name", ["PNG", "JPEG", "WEBP"])
+def test_damaged_image_costs_only_its_own_upload(format_name, load_test_modules, image_bytes):
+    """One bad file does not stop the others, and the good ones are stored byte for byte."""
+    main = load_test_modules(api_key="").main
+    first, last = image_bytes(), image_bytes(color=(0, 255, 0))
+    whole = image_bytes(format_name, (0, 0, 255))
+    damaged = whole[: len(whole) * 3 // 4]
+
+    with TestClient(main.app) as client:
+        alone = client.post("/api/memes/upload", files=[("files", ("damaged", damaged, "image/png"))])
+        assert alone.status_code == 415
+        assert alone.json() == {"detail": "Unsupported file type: damaged"}
+
+        batch = client.post(
+            "/api/memes/upload",
+            files=[("files", (name, data, "")) for name, data in (("a", first), ("damaged", damaged), ("b", last))],
+        )
+        assert batch.status_code == 200
+        items = batch.json()["items"]
+        assert [item["status"] for item in items] == ["created", "error", "created"]
+        assert items[1]["error"] == "Unsupported file type: damaged"
+        assert client.get("/api/memes").json()["total"] == 2
+        for item, data in ((items[0], first), (items[2], last)):
+            assert client.get(f"/api/memes/{item['id']}/image").content == data
 
 
 def test_upload_rejects_duplicate_sha256_with_409(load_test_modules, image_bytes):
@@ -259,7 +287,7 @@ def test_upload_persists_phash(load_test_modules, image_bytes):
     db = database.SessionLocal()
     stored = repository.MemeRepository(db).get_full(meme_id)
     assert stored is not None
-    assert stored.phash == main.compute_image_phash(raw)
+    assert stored.phash == main.compute_image_phash(Image.new("RGB", (32, 24), (12, 34, 56)))
     db.close()
 
 
@@ -566,11 +594,11 @@ def test_worker_processes_memes_left_pending_before_restart(load_test_modules, i
     db = database.SessionLocal()
     repo = repository.MemeRepository(db)
     raw_bytes = image_bytes(format_name="JPEG", color=(0, 200, 140))
-    meme = repo.create_meme(
+    meme_id = repo.create_meme(
         filename="recovered.jpg",
         mime_type="image/jpeg",
         sha256=hashlib.sha256(raw_bytes).hexdigest(),
-        phash=main.compute_image_phash(raw_bytes),
+        phash="0",
         image_data=raw_bytes,
         uploaded_at=datetime.now(UTC).isoformat(),
         analysis_status="pending",
@@ -580,10 +608,10 @@ def test_worker_processes_memes_left_pending_before_restart(load_test_modules, i
     with TestClient(main.app) as client:
         pending = client.get("/api/memes/pending")
         assert pending.status_code == 200
-        assert pending.json()["items"] == [{"id": meme.id, "analysis_status": "pending"}]
+        assert pending.json()["items"] == [{"id": meme_id, "analysis_status": "pending"}]
 
         run_worker_once(modules)
-        detail = get_meme_with_status(client, meme.id, "done")
+        detail = get_meme_with_status(client, meme_id, "done")
 
     assert detail["filename"] == "recovered.jpg"
     assert detail["analysis_status"] == "done"
