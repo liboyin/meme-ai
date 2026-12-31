@@ -18,13 +18,20 @@ export default [
         }
       },
       globals: {
-        ...globals.browser,
-        ...globals.node
+        ...globals.browser
       }
     },
     plugins: { 'react-hooks': reactHooks },
     rules: {
       ...reactHooks.configs.recommended.rules
+    }
+  },
+  {
+    files: ['*.config.js', 'tests/**/*.{js,jsx}'],
+    languageOptions: {
+      globals: {
+        ...globals.node
+      }
     }
   }
 ]
