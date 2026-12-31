@@ -4,7 +4,7 @@ This file holds the recommended order, the constraints that several tasks share,
 
 ## Recommended order
 
-T24 comes first, because it puts the backup and restore steps under test. T5 and T25 are low-priority improvements. T7 waits for its trigger.
+T24 comes first, because it puts the backup and restore steps under test. T5 is a low-priority improvement. T7 waits for its trigger.
 
 ## Shared constraints
 
@@ -15,7 +15,6 @@ None.
 - [T5](open/T5.md) — Low. Keep the keyboard focus in the detail modal.
 - [T7](open/T7.md) — Low, deferred. Semantic search with local embeddings.
 - [T24](open/T24.md) — Medium. Test the backup and restore commands of README.
-- [T25](open/T25.md) — Low. Say when the app may load `.env`.
 
 ## Deferred findings
 

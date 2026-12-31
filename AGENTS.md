@@ -63,4 +63,5 @@ Every formal review uses Codex. The harness of the current conversation decides 
 - `memes.db` in the project root and the Docker volume `meme_data` hold the user's memes, and they are the only copy. No development run or test run reads or writes them without the user's explicit authorization.
 - The user acceptance tests delete every meme in the database that the running backend uses. Before a run, point `DB_PATH` at a disposable database, or obtain the user's authorization.
 - A call to a real LLM provider costs money and needs the user's authorization.
-- Never read a `.env` file, and never print the environment of the container, because it holds the API key.
+- An agent never opens a `.env` file, and it never prints a value from it or the environment of the container, because both hold the API key.
+- In a run with a real LLM provider that the user authorized, the app itself MAY load the API key from `.env`.
