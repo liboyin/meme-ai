@@ -4,7 +4,7 @@ This file holds the recommended order, the constraints that several tasks share,
 
 ## Recommended order
 
-T15 comes first, for frontend reliability. T19, T5, and T17 are low-priority improvements, and T17 needs a benchmark before deciding whether to adopt it. T6 and T7 wait for their triggers, though editing `frontend/tests/hooks.test.jsx` in T15 will fire T6's trigger.
+T15 and T24 come first. T15 makes the frontend reliable, and T24 puts the backup and restore steps under test. T17 follows, because faster gates shorten every later review, but it needs a benchmark before deciding whether to adopt it. T19, T5, and T25 are low-priority improvements. T6 and T7 wait for their triggers, though editing `frontend/tests/hooks.test.jsx` in T15 will fire T6's trigger.
 
 ## Shared constraints
 
@@ -16,8 +16,10 @@ None.
 - [T6](open/T6.md) — Low, deferred. Merge redundant test permutations.
 - [T7](open/T7.md) — Low, deferred. Semantic search with local embeddings.
 - [T15](open/T15.md) — Medium. Fix frontend search, polling, modal, and error-handling bugs.
-- [T17](open/T17.md) — Low. Speed up gates and backend test SQLite commits.
+- [T17](open/T17.md) — Medium. Speed up gates and backend test SQLite commits.
 - [T19](open/T19.md) — Low. Replace axios with native XMLHttpRequest for upload progress.
+- [T24](open/T24.md) — Medium. Move the Docker backup and the restore steps into tested scripts.
+- [T25](open/T25.md) — Low. Say when the app may load `.env`.
 
 ## Deferred findings
 
