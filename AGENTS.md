@@ -24,6 +24,7 @@ Development happens in the dev container that `.devcontainer/` defines. If an ag
 - The schema of the SQLite database. An existing database MUST stay readable after an upgrade.
 - The command line of the worker, `python -m backend.app.worker`.
 - The command line of the export, `python -m backend.app.export`, and the layout of the folder that it writes.
+- The command lines of `scripts/backup.sh` and `scripts/restore.sh`.
 - The Docker Compose deployment: its services, its ports and the volume `meme_data`.
 
 ## Implementation
