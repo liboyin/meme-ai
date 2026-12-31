@@ -127,23 +127,19 @@ With Docker Compose, export inside the container and stream the result into a ne
 ```bash
 (
   set -e -o pipefail
-  flush='import os, sys
-for path in sys.argv[1:]: file = os.open(path, os.O_RDONLY); os.fsync(file); os.close(file)'
   mkdir meme-backup
   docker compose exec -T backend sh -ec '
     temporary=$(mktemp -d)
     trap "rm -r $temporary" EXIT
     python -m backend.app.export "$temporary/export" >&2
     mv "$temporary/export/metadata.json" "$temporary/export/metadata.json.partial"
-    tar -C "$temporary/export" -cf - .
+    tar -C "$temporary/export" -cf - images memes.db metadata.json.partial
   ' | tar -C meme-backup -xf -
-  find meme-backup -exec python3 -c "$flush" {} +
   mv meme-backup/metadata.json.partial meme-backup/metadata.json
-  python3 -c "$flush" meme-backup .
 )
 ```
 
-`metadata.json` gets its name only after the whole transfer and the flush of every file succeed, so a folder without it is incomplete here too. A drive can still hold the last writes in its own cache, so wait a moment before you unplug it or cut the power. The steps flush the files with Python, because `sync` reports a failed write only on some systems. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
+`metadata.json` gets its name only after the whole transfer succeeds, so a folder without it is incomplete here too. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
 
 To restore into the volume, run the same steps in a container. The services start only if the restore succeeds:
 
