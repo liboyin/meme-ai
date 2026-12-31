@@ -19,7 +19,7 @@ None.
 - [T12](open/T12.md) — Medium. Reject a damaged image cleanly with a single-decode upload pipeline.
 - [T14](open/T14.md) — High. Harden UAT setup with a safe script and sync UAT docs.
 - [T15](open/T15.md) — Medium. Fix frontend search, polling, modal, and error-handling bugs.
-- [T16](open/T16.md) — Medium. Harden AI search error handling and fix backend metadata nits.
+- [T16](open/T16.md) — Medium. Harden AI search error handling.
 - [T17](open/T17.md) — Low. Speed up gates and backend test SQLite commits.
 - [T19](open/T19.md) — Low. Replace axios with native XMLHttpRequest for upload progress.
 - [T20](open/T20.md) — Low. Fix ignore rules, enforce Python docstrings in Ruff, and prune stale docs.

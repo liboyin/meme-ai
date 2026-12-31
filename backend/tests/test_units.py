@@ -579,6 +579,12 @@ def test_init_db_adds_queue_columns_and_indexes(load_test_modules):
     assert "analysis_attempts" in columns
     assert "thumbnail_data" in columns
     assert "idx_memes_sha256_unique" in indexes
+    sha256_indexes = [
+        row["name"]
+        for row in db.execute("PRAGMA index_list(memes)").fetchall()
+        if [col["name"] for col in db.execute(f"PRAGMA index_info('{row['name']}')").fetchall()] == ["sha256"]
+    ]
+    assert sha256_indexes == ["idx_memes_sha256_unique"]
     assert "idx_memes_uploaded_at_sort" in indexes
     assert "idx_memes_filename_sort" in indexes
     assert "idx_memes_phash_sort" in indexes

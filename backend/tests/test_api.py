@@ -15,7 +15,7 @@ def get_meme_with_status(client, meme_id, expected_status):
 
 
 def run_worker_once(modules, *, worker_id="test-worker"):
-    """Process at most one queued meme with the standalone worker."""
+    """Process at most one batch of queued memes with the standalone worker."""
     asyncio.run(
         modules.worker.run_worker(
             once=True,

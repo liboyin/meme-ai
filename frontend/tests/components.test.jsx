@@ -62,6 +62,40 @@ describe('Sidebar', () => {
     expect(screen.getByText('AI results')).toBeTruthy()
     expect(screen.getByLabelText('Upload progress').firstElementChild.style.width).toBe('55%')
   })
+
+  it('renders duplicate upload error messages without duplicate React key warnings', () => {
+    const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      render(
+        createElement(Sidebar, {
+          searchQuery: '',
+          onSearchQueryChange: vi.fn(),
+          hasSearchQuery: false,
+          llmLoading: false,
+          onRunAiSearch: vi.fn(),
+          searchLoading: false,
+          searchError: '',
+          isDragging: false,
+          onDragEnter: vi.fn(),
+          onDragLeave: vi.fn(),
+          onDragOver: vi.fn(),
+          onDrop: vi.fn(),
+          onChooseFiles: vi.fn(),
+          uploadProgress: 0,
+          uploadMessage: '',
+          uploadErrors: ['upload: Unsupported file type', 'upload: Unsupported file type'],
+          total: 0,
+          pendingCount: 0,
+          searchMode: 'gallery'
+        })
+      )
+
+      expect(screen.getAllByText('upload: Unsupported file type')).toHaveLength(2)
+      expect(errorSpy).not.toHaveBeenCalled()
+    } finally {
+      errorSpy.mockRestore()
+    }
+  })
 })
 
 describe('MemeGrid', () => {

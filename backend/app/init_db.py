@@ -81,7 +81,7 @@ def init_db() -> None:
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 filename TEXT NOT NULL,
                 mime_type TEXT NOT NULL,
-                sha256 TEXT NOT NULL UNIQUE,
+                sha256 TEXT NOT NULL,
                 phash TEXT NOT NULL,
                 image_data BLOB NOT NULL,
                 uploaded_at TEXT NOT NULL,

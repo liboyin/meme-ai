@@ -89,8 +89,8 @@ export default function Sidebar({
         {uploadMessage && <p className="statusText">{uploadMessage}</p>}
         {!!uploadErrors.length && (
           <div className="messageBlock">
-            {uploadErrors.map((message) => (
-              <p key={message} className="errorText">
+            {uploadErrors.map((message, index) => (
+              <p key={`${index}-${message}`} className="errorText">
                 {message}
               </p>
             ))}
