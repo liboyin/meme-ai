@@ -47,7 +47,7 @@ match sys.argv[1:]:
         sys.exit(f"unexpected docker command: {arguments}")
 """
 
-# This stand-in for tar ends the stream early but reports success, as a lost connection can.
+# This stand-in for tar in the container ends the stream early but reports success, as a lost connection can.
 CUT_TAR = """\
 import io, subprocess, sys, tarfile
 
@@ -121,7 +121,6 @@ def host(tmp_path):
 
     return SimpleNamespace(
         **vars(paths),
-        tar=tmp_path / "bin" / "tar",
         container_bin=container_bin,
         run=run,
         docker_log=lambda: log.read_text().split(),
@@ -147,6 +146,7 @@ def images(load_test_modules):
                 image_data=image_data,
                 uploaded_at="2026-12-31T00:00:00+00:00",
                 description="words " * 5_000,
+                analysis_status="done" if path == "images/1.png" else "pending",
             )
     return images
 
@@ -234,8 +234,18 @@ os.execv({shutil.which("tar")!r}, ["tar", *sys.argv[1:]])
     assert_backup_failed(result, host)
 
 
+@pytest.fixture
+def snapshot(tmp_path):
+    """Return the bytes of a small SQLite database with one meme, which the check of the Docker restore accepts."""
+    path = tmp_path / "snapshot.db"
+    with closing(sqlite3.connect(path)) as db, db:
+        db.execute("CREATE TABLE memes (id INTEGER PRIMARY KEY, image_data BLOB)")
+        db.execute("INSERT INTO memes (image_data) VALUES (?)", (b"image" * 10_000,))
+    return path.read_bytes()
+
+
 @pytest.fixture(params=["local", "docker"])
-def restore(request, host):
+def restore(request, host, snapshot):
     """Return the folder of the database, and a function that restores a backup into it with the steps of README."""
     if request.param == "local":
         folder, backup, content = host.work, host.home / "meme-backup", "cp ~/meme-backup/memes.db"
@@ -244,7 +254,7 @@ def restore(request, host):
         folder, backup, content = host.volume, host.work / "meme-backup", "docker compose run"
         success, failed_restore_moves_to = ["stop", "run", "up"], ""
     backup.mkdir()
-    (backup / "memes.db").write_bytes(b"snapshot")
+    (backup / "memes.db").write_bytes(snapshot)
     return SimpleNamespace(
         folder=folder,
         backup=backup,
@@ -265,7 +275,7 @@ def write_files(folder, files):
 
 
 @pytest.mark.parametrize("current", [CURRENT_DATABASE, {"memes.db": b"current"}, {}])
-def test_restore_replaces_the_database(current, restore):
+def test_restore_replaces_the_database(current, restore, snapshot):
     """The current database may hold memes that the backup lacks, so the steps move it and touch nothing else."""
     write_files(restore.folder, current | NEIGHBORS)
 
@@ -273,9 +283,9 @@ def test_restore_replaces_the_database(current, restore):
 
     assert result.returncode == 0, result.stderr
     files = read_files(restore.folder)
-    assert files == {"memes.db": b"snapshot", **NEIGHBORS, **{f"replaced/{name}": current[name] for name in current}}
+    assert files == {"memes.db": snapshot, **NEIGHBORS, **{f"replaced/{name}": current[name] for name in current}}
     assert not list(restore.folder.glob("restore.*"))
-    assert read_files(restore.backup) == {"memes.db": b"snapshot"}
+    assert read_files(restore.backup) == {"memes.db": snapshot}
     assert restore.services_started()
 
 
@@ -294,7 +304,7 @@ def test_restore_keeps_the_files_of_an_earlier_restore(restore, host):
 def test_restore_keeps_the_database_if_the_backup_is_missing(restore, host):
     """The app would create an empty library in place of the missing one, so the services must stay stopped.
 
-    The Docker steps receive the backup first, so there the database also stays in its place.
+    The Docker steps check the backup first, so there the database also stays in its place.
     """
     write_files(restore.folder, CURRENT_DATABASE)
     (restore.backup / "memes.db").unlink()
@@ -328,21 +338,15 @@ def test_local_restore_accepts_another_database_name(host):
     }
 
 
-@pytest.mark.parametrize("failure", ["cut", "directory", "empty stream"])
-def test_docker_restore_checks_the_snapshot_first(failure, host):
-    """Docker can lose the end of the stream without an error, and the app would start on a damaged or empty library."""
+@pytest.mark.parametrize("size", [0, 4096, 10_000, -4096, -100])
+def test_docker_restore_refuses_a_cut_snapshot(size, host, snapshot):
+    """Docker can lose the end of the input without an error, and the app would start on a damaged or empty library.
+
+    SQLite itself does not notice that the end of the last page is missing, although an image can be there.
+    """
     write_files(host.volume, CURRENT_DATABASE)
-    snapshot = host.work / "meme-backup" / "memes.db"
-    snapshot.parent.mkdir()
-    if failure == "directory":
-        # Docker creates a folder for a missing file that a command mounts.
-        snapshot.mkdir()
-    else:
-        snapshot.write_bytes(b"snapshot" * 10_000)
-        source = CUT_TAR.format(tar=shutil.which("tar"), member="memes.db", inside=True) if failure == "cut" else ""
-        # The tool is a link to the real tar, which must not be overwritten.
-        host.tar.unlink()
-        write_script(host.tar, source)
+    (host.work / "meme-backup").mkdir()
+    (host.work / "meme-backup" / "memes.db").write_bytes(snapshot[:size])
 
     result = host.run(readme_block("docker compose run"))
 
@@ -352,11 +356,26 @@ def test_docker_restore_checks_the_snapshot_first(failure, host):
     assert host.docker_log() == ["stop", "run"]
 
 
-def test_docker_restore_needs_stopped_services(host):
+def test_docker_restore_brings_back_the_docker_backup(host, images):
+    """The snapshot of a real library must pass the check, and the app must be able to write to it afterwards."""
+    assert host.run(readme_block("docker compose exec")).returncode == 0
+    # A backup can be private and read-only, but the user of the container needs neither permission of the host.
+    (host.work / "meme-backup" / "memes.db").chmod(0o400)
+
+    result = host.run(readme_block("docker compose run"))
+
+    assert result.returncode == 0, result.stderr
+    database = host.volume / "memes.db"
+    assert database.stat().st_mode & 0o200
+    with closing(sqlite3.connect(database)) as db:
+        assert [row[0] for row in db.execute("SELECT image_data FROM memes ORDER BY id")] == list(images.values())
+
+
+def test_docker_restore_needs_stopped_services(host, snapshot):
     """A database that moves while the app writes to it can lose memes, so a failed stop ends the restore."""
     write_files(host.volume, CURRENT_DATABASE)
     (host.work / "meme-backup").mkdir()
-    (host.work / "meme-backup" / "memes.db").write_bytes(b"snapshot")
+    (host.work / "meme-backup" / "memes.db").write_bytes(snapshot)
 
     result = host.run(readme_block("docker compose run"), failing_command="stop")
 
