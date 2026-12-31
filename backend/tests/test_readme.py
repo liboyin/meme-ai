@@ -92,7 +92,7 @@ def host(tmp_path):
     for path in vars(paths).values():
         path.mkdir()
     write_script(tmp_path / "bin" / "docker", DOCKER)
-    for tool in ("cp", "mkdir", "mv", "tar"):
+    for tool in ("bash", "cp", "mkdir", "mv", "tar"):
         (tmp_path / "bin" / tool).symlink_to(shutil.which(tool))
     container_bin = tmp_path / "container_bin"
     log = tmp_path / "docker.log"
@@ -111,7 +111,7 @@ def host(tmp_path):
             "CONTAINER_PYTHONPATH": str(ROOT),
         }
         return subprocess.run(
-            [shutil.which("bash"), "-c", block],
+            ["bash", "-c", block],
             check=False,
             cwd=paths.work,
             env=env,
