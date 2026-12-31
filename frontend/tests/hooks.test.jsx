@@ -1,17 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import axios from 'axios'
 import useDetailModal from '../src/hooks/useDetailModal'
 import useMemesCollection from '../src/hooks/useMemesCollection'
 import usePendingPolling from '../src/hooks/usePendingPolling'
 import useSearch from '../src/hooks/useSearch'
 import useUpload from '../src/hooks/useUpload'
-
-vi.mock('axios', () => ({
-  default: {
-    post: vi.fn()
-  }
-}))
+import installFakeXhr from './fakeXhr'
 
 function makeResponse(data, ok = true) {
   return {
@@ -31,12 +25,12 @@ function deferred() {
 beforeEach(() => {
   vi.useRealTimers()
   global.fetch = vi.fn()
-  axios.post.mockReset()
 })
 
 afterEach(() => {
   cleanup()
   vi.restoreAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -745,49 +739,109 @@ describe('usePendingPolling', () => {
 })
 
 describe('useUpload', () => {
-  it('prefers nested API error messages when an upload fails', async () => {
-    axios.post.mockRejectedValue({
-      response: {
-        data: {
-          error: {
-            message: 'Nested upload error.'
-          }
-        }
-      }
-    })
-
-    const onCreated = vi.fn()
+  /** Start an upload of files with these names, and return its hook, its request, and a way to answer it. */
+  function startUpload(names, onCreated = vi.fn()) {
+    const requests = installFakeXhr()
     const { result } = renderHook(() => useUpload({ onCreated }))
+    let upload
+    act(() => {
+      upload = result.current.uploadFiles(names.map((name) => new File(['x'], name)))
+    })
+    expect(requests).toHaveLength(1)
 
-    await act(async () => {
-      await result.current.uploadFiles([new File(['a'], 'boom.png', { type: 'image/png' })])
+    async function respond(status, body) {
+      await act(async () => {
+        requests[0].respond(status, body)
+        await upload
+      })
+    }
+    return { result, request: requests[0], respond, onCreated }
+  }
+
+  it('posts every file in one form to the upload endpoint', () => {
+    const { result, request } = startUpload(['a.png', 'b.png'])
+
+    expect(request.method).toBe('POST')
+    expect(request.url).toBe('/api/memes/upload')
+    expect(request.data.getAll('files').map((file) => file.name)).toEqual(['a.png', 'b.png'])
+    expect(result.current.uploadMessage).toBe('Uploading 2 memes...')
+  })
+
+  it('shows the share of the sent bytes while the upload runs', () => {
+    const { result, request } = startUpload(['a.png'])
+
+    act(() => {
+      request.upload.onprogress({ lengthComputable: true, loaded: 1, total: 3 })
+    })
+    expect(result.current.uploadProgress).toBe(33)
+
+    act(() => {
+      request.upload.onprogress({ lengthComputable: true, loaded: 2, total: 3 })
+    })
+    expect(result.current.uploadProgress).toBe(67)
+  })
+
+  it.each([
+    ['an unknown total', { lengthComputable: false, loaded: 1, total: 4 }],
+    ['an empty total', { lengthComputable: true, loaded: 0, total: 0 }]
+  ])('ignores a progress event with %s', (_case, event) => {
+    const { result, request } = startUpload(['a.png'])
+
+    act(() => {
+      request.upload.onprogress(event)
     })
 
-    expect(result.current.uploadMessage).toBe('Nested upload error.')
-    expect(result.current.uploadErrors).toEqual(['Nested upload error.'])
+    expect(result.current.uploadProgress).toBe(0)
+  })
+
+  it.each([
+    ['the nested API message', 500, { error: { message: 'Nested error.' }, detail: 'Detail.' }, 'Nested error.'],
+    ['the API detail', 409, { detail: 'Already stored.' }, 'Already stored.'],
+    ['a default for a body that is not JSON', 502, '<html>Bad Gateway</html>', 'Upload failed.'],
+    ['a default for a JSON body without a message', 500, {}, 'Upload failed.'],
+    ['a default for a network failure', 0, '', 'Upload failed.']
+  ])('reports a failed upload with %s', async (_case, status, body, message) => {
+    const { result, request, respond, onCreated } = startUpload(['boom.png'])
+    act(() => {
+      request.upload.onprogress({ lengthComputable: true, loaded: 1, total: 1 })
+    })
+
+    await respond(status, body)
+
+    expect(result.current.uploadMessage).toBe(message)
+    expect(result.current.uploadErrors).toEqual([message])
     expect(result.current.uploadProgress).toBe(0)
     expect(onCreated).not.toHaveBeenCalled()
   })
 
+  it('treats a redirect status as a failure, even with a list of created files', async () => {
+    const { result, respond, onCreated } = startUpload(['a.png'])
+
+    await respond(300, { items: [{ filename: 'a.png', status: 'created', id: 1 }] })
+
+    expect(result.current.uploadMessage).toBe('Upload failed.')
+    expect(onCreated).not.toHaveBeenCalled()
+  })
+
   it('sends no request when the file picker is cancelled', async () => {
+    const requests = installFakeXhr()
     const { result } = renderHook(() => useUpload({ onCreated: vi.fn() }))
 
     await act(async () => {
       await result.current.uploadFiles(null)
     })
 
-    expect(axios.post).not.toHaveBeenCalled()
+    expect(requests).toEqual([])
     expect(result.current.uploadMessage).toBe('')
   })
 
-  it('reports that nothing was uploaded when the response lists no items', async () => {
-    axios.post.mockResolvedValue({ data: {} })
-    const onCreated = vi.fn()
-    const { result } = renderHook(() => useUpload({ onCreated }))
+  it.each([
+    ['lists no items', {}],
+    ['is not JSON', 'OK']
+  ])('reports that nothing was uploaded when the response %s', async (_case, body) => {
+    const { result, respond, onCreated } = startUpload(['a.png'])
 
-    await act(async () => {
-      await result.current.uploadFiles([new File(['a'], 'a.png', { type: 'image/png' })])
-    })
+    await respond(200, body)
 
     expect(result.current.uploadMessage).toBe('No files were uploaded.')
     expect(result.current.uploadProgress).toBe(0)
@@ -799,19 +853,16 @@ describe('useUpload', () => {
       { filename: 'a.png', status: 'created', id: 1 },
       { filename: 'b.png', status: 'created', id: 2 }
     ]
-    axios.post.mockResolvedValue({
-      data: { items: [...created, { filename: 'c.gif', status: 'error', error: 'Unsupported file type' }] }
-    })
-    const onCreated = vi.fn()
-    const { result } = renderHook(() => useUpload({ onCreated }))
+    const { result, respond, onCreated } = startUpload(['a.png', 'b.png', 'c.gif'])
 
-    await act(async () => {
-      await result.current.uploadFiles(['a.png', 'b.png', 'c.gif'].map((name) => new File(['x'], name)))
+    await respond(200, {
+      items: [...created, { filename: 'c.gif', status: 'error', error: 'Unsupported file type' }]
     })
 
     expect(result.current.uploadMessage).toBe(
       '2 memes uploaded. Analysis is running in the background.'
     )
+    expect(result.current.uploadProgress).toBe(100)
     expect(result.current.uploadErrors).toEqual(['c.gif: Unsupported file type'])
     expect(onCreated).toHaveBeenCalledWith(created)
   })

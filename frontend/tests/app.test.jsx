@@ -7,14 +7,8 @@ import {
   render,
   screen,
 } from '@testing-library/react'
-import axios from 'axios'
 import App from '../src/App'
-
-vi.mock('axios', () => ({
-  default: {
-    post: vi.fn()
-  }
-}))
+import installFakeXhr from './fakeXhr'
 
 function makeResponse(data, ok = true) {
   return {
@@ -93,6 +87,13 @@ async function advanceTimers(ms) {
   })
 }
 
+async function answerUpload(status, body) {
+  expect(uploads).toHaveLength(1)
+  await act(async () => {
+    uploads[0].respond(status, body)
+  })
+}
+
 async function flushMicrotasks() {
   await act(async () => {
     await Promise.resolve()
@@ -100,14 +101,17 @@ async function flushMicrotasks() {
   })
 }
 
+let uploads
+
 beforeEach(() => {
   vi.useRealTimers()
-  axios.post.mockReset()
+  uploads = installFakeXhr()
 })
 
 afterEach(() => {
   cleanup()
   vi.clearAllMocks()
+  vi.unstubAllGlobals()
   vi.useRealTimers()
 })
 
@@ -451,18 +455,6 @@ describe('App', () => {
       ]
     })
 
-    axios.post.mockImplementation(async (_url, _data, options) => {
-      options.onUploadProgress({ loaded: 2, total: 4 })
-      return {
-        data: {
-          items: [
-            { status: 'created', id: 31, filename: 'upload.png' },
-            { status: 'error', filename: 'bad.gif', error: 'Unsupported file type' }
-          ]
-        }
-      }
-    })
-
     render(createElement(App))
 
     const dropzone = screen.getByText('Upload static memes').closest('section')
@@ -483,6 +475,17 @@ describe('App', () => {
       }
     })
 
+    act(() => {
+      uploads[0].upload.onprogress({ lengthComputable: true, loaded: 2, total: 4 })
+    })
+    expect(screen.getByLabelText('Upload progress').firstElementChild.style.width).toBe('50%')
+
+    await answerUpload(200, {
+      items: [
+        { status: 'created', id: 31, filename: 'upload.png' },
+        { status: 'error', filename: 'bad.gif', error: 'Unsupported file type' }
+      ]
+    })
     await flushMicrotasks()
     expect(screen.getByText('1 meme uploaded. Analysis is running in the background.')).toBeTruthy()
     expect(screen.getByText('bad.gif: Unsupported file type')).toBeTruthy()
@@ -500,14 +503,6 @@ describe('App', () => {
       pending: makeResponse({ items: [] })
     })
 
-    axios.post.mockRejectedValue({
-      response: {
-        data: {
-          detail: 'Upload exploded.'
-        }
-      }
-    })
-
     render(createElement(App))
 
     const input = screen.getByLabelText('Choose files')
@@ -516,6 +511,8 @@ describe('App', () => {
         files: [new File(['a'], 'boom.png', { type: 'image/png' })]
       }
     })
+
+    await answerUpload(409, { detail: 'Upload exploded.' })
 
     expect((await screen.findAllByText('Upload exploded.')).length).toBe(2)
   })
@@ -526,8 +523,6 @@ describe('App', () => {
       pending: makeResponse({ items: [] })
     })
 
-    axios.post.mockRejectedValue(new Error('network boom'))
-
     render(createElement(App))
 
     const input = screen.getByLabelText('Choose files')
@@ -536,6 +531,8 @@ describe('App', () => {
         files: [new File(['a'], 'boom.png', { type: 'image/png' })]
       }
     })
+
+    await answerUpload(0)
 
     expect((await screen.findAllByText('Upload failed.')).length).toBe(2)
   })
@@ -555,24 +552,13 @@ describe('App', () => {
       }
     })
 
-    expect(axios.post).not.toHaveBeenCalled()
+    expect(uploads).toEqual([])
   })
 
   it('shows a no-created upload result when every file fails', async () => {
     installFetchMock({
       list: makeResponse({ items: [], total: 0 }),
       pending: makeResponse({ items: [] })
-    })
-
-    axios.post.mockImplementation(async (_url, _data, options) => {
-      options.onUploadProgress({ loaded: 1 })
-      return {
-        data: {
-          items: [
-            { status: 'error', filename: 'bad.png', error: 'Unsupported file type' }
-          ]
-        }
-      }
     })
 
     render(createElement(App))
@@ -582,6 +568,10 @@ describe('App', () => {
       target: {
         files: [new File(['a'], 'bad.png', { type: 'image/png' })]
       }
+    })
+
+    await answerUpload(200, {
+      items: [{ status: 'error', filename: 'bad.png', error: 'Unsupported file type' }]
     })
 
     expect(await screen.findByText('No files were uploaded.')).toBeTruthy()

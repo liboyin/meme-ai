@@ -18,5 +18,5 @@ This file owns the conventions for the tests of this project. [WORKFLOW.md](../W
 ## Owned state
 
 - The `load_test_modules` fixture sets `DB_PATH` to a file under `tmp_path`, and it replaces the LLM client with a fake.
-- Frontend tests replace `fetch` and `axios`. No test starts a backend.
+- Frontend tests replace `fetch`, and `frontend/tests/fakeXhr.js` replaces `XMLHttpRequest`. No test starts a backend.
 - Tests that advance time use `vi.useFakeTimers()`, and `afterEach` restores the real timers.
