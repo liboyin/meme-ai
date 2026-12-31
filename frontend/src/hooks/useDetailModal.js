@@ -42,17 +42,18 @@ export default function useDetailModal({
       }
 
       const shownSaves = shownSavesRef.current
+      // A save that ended meanwhile gave newer details, so neither the response nor a failure matters.
+      const isOutdated = () => cancelled || shownSavesRef.current !== shownSaves
       try {
         setDetailLoading(true)
         setDetailError('')
         const response = await fetch(`/api/memes/${detailId}`)
         const data = await readJson(response)
-        // A save that ended meanwhile gave newer details than this response.
-        if (!cancelled && shownSavesRef.current === shownSaves) {
+        if (!isOutdated()) {
           setDetail(data)
         }
       } catch (error) {
-        if (!cancelled) {
+        if (!isOutdated()) {
           setDetailError(error.message || 'Could not load meme details.')
         }
       } finally {

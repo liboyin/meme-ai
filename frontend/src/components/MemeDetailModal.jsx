@@ -60,6 +60,7 @@ function MemeDetailDialog({
   }, [onClose])
 
   // The draft starts from the current details, and later updates of the details leave it alone.
+  // While the details load, the card can show old text, and a draft of it would undo a newer edit.
   function startEditing() {
     setForm(buildFormState(detail))
     setIsEditing(true)
@@ -126,7 +127,7 @@ function MemeDetailDialog({
                       className="secondaryButton"
                       type="button"
                       onClick={startEditing}
-                      disabled={detailSaving}
+                      disabled={detailLoading || detailSaving}
                     >
                       Edit fields
                     </button>

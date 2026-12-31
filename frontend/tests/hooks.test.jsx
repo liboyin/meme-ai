@@ -1140,7 +1140,10 @@ describe('useDetailModal', () => {
     expect(callbacks.refreshCollection).toHaveBeenCalledTimes(1)
   })
 
-  it('keeps the saved details when the first load of the meme ends after the save', async () => {
+  it.each([
+    ['success', makeResponse({ id: 3, description: 'old' })],
+    ['failure', makeResponse({ detail: 'Load failed.' }, false)]
+  ])('keeps the saved details when the load of the meme ends after the save with a %s', async (_case, response) => {
     const details = deferred()
     global.fetch
       .mockImplementationOnce(() => details.promise)
@@ -1152,10 +1155,11 @@ describe('useDetailModal', () => {
     })
 
     await act(async () => {
-      details.resolve(makeResponse({ id: 3, description: 'old' }))
+      details.resolve(response)
     })
 
     expect(result.current.detail).toEqual({ id: 3, description: 'saved' })
+    expect(result.current.detailError).toBe('')
     expect(result.current.detailLoading).toBe(false)
   })
 
