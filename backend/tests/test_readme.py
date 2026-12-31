@@ -326,6 +326,8 @@ def test_local_restore_accepts_another_database_name(host):
 def test_docker_restore_needs_stopped_services(host):
     """A database that moves while the app writes to it can lose memes, so a failed stop ends the restore."""
     write_files(host.volume, CURRENT_DATABASE)
+    (host.work / "meme-backup").mkdir()
+    (host.work / "meme-backup" / "memes.db").write_bytes(b"snapshot")
 
     result = host.run(readme_block("docker compose run"), failing_command="stop")
 
