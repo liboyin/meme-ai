@@ -72,16 +72,17 @@ def export_library(db_path: Path, folder: Path) -> int:
 
     Args:
         db_path: The SQLite database to export. It is never changed.
-        folder: The folder to create.
+        folder: The folder to create. Its parent must exist.
 
     Returns:
         The number of exported memes.
 
     Raises:
         FileExistsError: If the folder already exists.
+        FileNotFoundError: If the parent of the folder does not exist.
         sqlite3.Error: If the database cannot be read.
     """
-    folder.mkdir(parents=True)
+    folder.mkdir()
     (folder / "images").mkdir()
     with closing(sqlite3.connect(folder / SNAPSHOT_NAME)) as snapshot:
         snapshot.row_factory = sqlite3.Row
@@ -97,8 +98,9 @@ def export_library(db_path: Path, folder: Path) -> int:
     _sync_folder(folder / "images")
     _sync_folder(folder)
     partial.rename(folder / METADATA_NAME)
-    # A crash after the success message must not lose the new name.
+    # A crash after the success message must not lose the new names of the file and of the folder.
     _sync_folder(folder)
+    _sync_folder(folder.parent)
     return len(memes)
 
 
@@ -114,7 +116,7 @@ def parse_args(argv: Sequence[str] | None = None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(
         description="Export every meme, its metadata, and a snapshot of the database at DB_PATH."
     )
-    parser.add_argument("folder", type=Path, help="Folder to create. It must not exist yet.")
+    parser.add_argument("folder", type=Path, help="Folder to create. It must not exist yet, but its parent must.")
     return parser.parse_args(argv)
 
 
@@ -128,8 +130,8 @@ def main(argv: Sequence[str] | None = None) -> None:
     db_path = Path(get_settings().db_path)
     try:
         count = export_library(db_path, folder)
-    except FileExistsError as exc:
-        sys.exit(f"Export failed: {exc.filename} already exists. Choose a new folder.")
+    except (FileExistsError, FileNotFoundError) as exc:
+        sys.exit(f"Export failed: {exc}. Name a new folder inside an existing one.")
     except (OSError, sqlite3.Error) as exc:
         sys.exit(f"Export failed: {exc} (database: {db_path}). {folder} is incomplete, so delete it.")
     print(f"Exported {count} memes from {db_path} to {folder}.")

@@ -121,17 +121,19 @@ To restore, stop the backend and the worker, and put the snapshot in place of th
 
 The steps move the current database to `replaced/`, if there is one. SQLite keeps recent changes in the `-wal` and `-shm` files. They move too, because SQLite could otherwise apply old changes to the restored file and damage it. Delete `replaced/` once the app shows your library again. If `replaced/` exists before you start, the steps stop and change nothing.
 
-With Docker Compose, export inside the container and copy the folder out:
+With Docker Compose, export inside the container and stream the result into a new folder:
 
 ```bash
 mkdir meme-backup &&
-  docker compose exec backend python -m backend.app.export /tmp/meme-backup &&
-  docker compose cp backend:/tmp/meme-backup/. meme-backup &&
-  docker compose exec backend rm -r /tmp/meme-backup
+  docker compose exec -T backend sh -ec '
+    temporary=$(mktemp -d)
+    trap "rm -r $temporary" EXIT
+    python -m backend.app.export "$temporary/export" >&2
+    tar -C "$temporary/export" -cf - images memes.db metadata.json
+  ' | tar -C meme-backup -xf -
 ```
 
-- If `mkdir` fails, `meme-backup` already exists and can hold an earlier backup. Keep it, and use another name for the new folder.
-- If a later command fails, the new backup is incomplete, even if it holds `metadata.json`. Delete the new folder, and delete `/tmp/meme-backup` in the container.
+The stream holds `metadata.json` last, so a folder without it is incomplete here too. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
 
 To restore into the volume, run the same steps in a container. The services start only if the restore succeeds:
 

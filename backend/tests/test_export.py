@@ -64,7 +64,7 @@ def test_export_holds_every_image_and_field(library, image_bytes, tmp_path, caps
     first_id = add_meme(library, first, filename="../same.png", tags='["反應", "b"]', analysis_status="done", **analysed)
     second_id = add_meme(library, second, filename="../same.png", mime_type="image/webp")
     before = dump_library(library)
-    folder = tmp_path / "backups" / "today"
+    folder = tmp_path / "backup"
 
     library.export.main([str(folder)])
 
@@ -175,15 +175,17 @@ def test_failed_export_has_no_metadata_file(failing_sync, library, image_bytes, 
     assert not (folder / "metadata.json").exists()
 
 
-def test_export_syncs_the_completion_marker(library, monkeypatch, tmp_path):
-    """A crash right after a success must not make a complete backup look incomplete."""
+def test_export_syncs_every_new_name(library, monkeypatch, tmp_path):
+    """A crash right after a success must not lose the backup or make it look incomplete."""
     folder = tmp_path / "backup"
-    marked_at_sync = []
-    monkeypatch.setattr(library.export, "_sync_folder", lambda _: marked_at_sync.append((folder / "metadata.json").exists()))
+    synced = []
+    monkeypatch.setattr(
+        library.export, "_sync_folder", lambda path: synced.append((path, (folder / "metadata.json").exists()))
+    )
 
     library.export.export_library(tmp_path / "memes.db", folder)
 
-    assert marked_at_sync == [False, False, True]
+    assert synced == [(folder / "images", False), (folder, False), (folder, True), (tmp_path, True)]
 
 
 def test_export_refuses_an_existing_folder(library, image_bytes, tmp_path):
@@ -193,11 +195,19 @@ def test_export_refuses_an_existing_folder(library, image_bytes, tmp_path):
     folder.mkdir()
     (folder / "metadata.json").write_text("earlier")
 
-    with pytest.raises(SystemExit, match="already exists"):
+    with pytest.raises(SystemExit, match="File exists"):
         library.export.main([str(folder)])
 
     assert [path.name for path in folder.iterdir()] == ["metadata.json"]
     assert (folder / "metadata.json").read_text() == "earlier"
+
+
+def test_export_refuses_a_folder_without_a_parent(library, tmp_path):
+    """The message must name the real problem, because no export exists that the user could delete."""
+    with pytest.raises(SystemExit, match="No such file or directory.*Name a new folder inside an existing one"):
+        library.export.main([str(tmp_path / "missing" / "backup")])
+
+    assert not (tmp_path / "missing").exists()
 
 
 def test_export_reports_a_missing_database(load_test_modules, tmp_path):
