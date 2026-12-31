@@ -151,30 +151,25 @@ def test_export_shows_one_moment_while_the_app_writes(library, image_bytes, monk
     assert (tmp_path / "backup" / "images" / f"{kept}.png").read_bytes() == image_bytes()
 
 
-@pytest.mark.parametrize("failing_step", ["second image", "sync"])
-def test_interrupted_export_has_no_metadata_file(failing_step, library, image_bytes, monkeypatch, tmp_path):
-    """A user who trusts half a backup loses memes, so only a complete export has metadata.json."""
+@pytest.mark.parametrize("failing_sync", ["1.png", "2.png", "metadata.json.partial", "images", "backup"])
+def test_failed_export_has_no_metadata_file(failing_sync, library, image_bytes, monkeypatch, tmp_path):
+    """A user who trusts half a backup loses memes, so any failed write must leave the export unmarked."""
     add_meme(library, image_bytes())
     add_meme(library, image_bytes(color=(0, 0, 255)))
     folder = tmp_path / "backup"
+    sync = os.fsync
 
-    def fail():
-        raise OSError("No space left on device")
+    def fail_for_one_path(descriptor):
+        if os.path.basename(os.readlink(f"/proc/self/fd/{descriptor}")) == failing_sync:
+            raise OSError("Input/output error")
+        sync(descriptor)
 
-    if failing_step == "sync":
-        monkeypatch.setattr(os, "sync", fail)
-    else:
-        export_image = library.export._export_image
-        monkeypatch.setattr(
-            library.export,
-            "_export_image",
-            lambda row, target: export_image(row, target) if row["id"] == 1 else fail(),
-        )
+    monkeypatch.setattr(os, "fsync", fail_for_one_path)
 
     with pytest.raises(SystemExit) as error:
         library.export.main([str(folder)])
 
-    assert "No space left on device" in str(error.value)
+    assert "Input/output error" in str(error.value)
     assert f"{folder} is incomplete" in str(error.value)
     assert (folder / "images" / "1.png").exists()
     assert not (folder / "metadata.json").exists()

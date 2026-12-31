@@ -48,8 +48,6 @@ The script does the following:
 
 If the script fails, fix the part that its message names, and run it again. Do not delete memes by hand.
 
-If the services listen elsewhere, set `UAT_BACKEND_URL` and `UAT_FRONTEND_URL`. Their defaults are `http://localhost:8000` and `http://localhost:5173`.
-
 | Lane | Scenarios skipped |
 |------|------------------|
 | A (key present) | none |

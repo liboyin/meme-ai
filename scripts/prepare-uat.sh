@@ -4,6 +4,7 @@
 set -euo pipefail
 CDPATH= cd -- "$(dirname -- "${BASH_SOURCE[0]}")/.."
 
+# The UAT documents use the default ports. The variables exist for the tests of this script.
 backend_url="${UAT_BACKEND_URL:-http://localhost:8000}"
 frontend_url="${UAT_FRONTEND_URL:-http://localhost:5173}"
 
@@ -79,20 +80,20 @@ finally:
     with db:
         db.execute("DELETE FROM memes WHERE id = ?", (probe_id,))
 
+# An empty query matches no meme, so the backend answers without a call to the LLM provider.
+status, _ = call(f"{backend_url}/api/search/llm", b'{"query": ""}')
+if status not in (200, 503):
+    fail(f"the backend answered an AI search with status {status}")
+
 # This deletes from the file and not through the API, so it cannot reach any other database.
 with db:
     deleted = db.execute("DELETE FROM memes").rowcount
 db.close()
 print(f"The stack is ready. Deleted {deleted} memes from {db_path}.")
-
-# The library is empty, so the backend answers without a call to the LLM provider.
-status, _ = call(f"{backend_url}/api/search/llm", b'{"query": "uat"}')
 if status == 200:
     print("Lane A: the backend has an API key. The run calls the real LLM provider and costs money.")
-elif status == 503:
-    print("Lane B: the backend has no API key.")
 else:
-    fail(f"the backend answered an AI search with status {status}")
+    print("Lane B: the backend has no API key.")
 PYTHON
 
 echo "Chromium: $chromium"

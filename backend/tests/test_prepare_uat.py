@@ -167,6 +167,34 @@ def test_prepare_uat_empties_the_disposable_database(api_key, lane, uat, load_te
     assert stored_filenames(db_path) == []
 
 
+def test_prepare_uat_never_calls_the_llm_and_keeps_the_memes_if_the_lane_is_unknown(
+    uat, load_test_modules, monkeypatch, tmp_path
+):
+    """A provider call costs money, so the lane check must never rank a meme, whatever the database holds."""
+    db_path = tmp_path / "meme_uat.db"
+    modules = load_test_modules()
+    use_database(modules, monkeypatch, db_path)
+    shortlists = []
+    search = modules.repository.MemeRepository.search_fts
+
+    def record_search(self, query, limit=20):
+        shortlists.append(search(self, query, limit))
+        raise RuntimeError("the search failed")
+
+    monkeypatch.setattr(modules.repository.MemeRepository, "search_fts", record_search)
+    with sqlite3.connect(db_path) as db:
+        db.execute("UPDATE memes SET description = 'uat probe query kept'")
+    db.close()
+
+    with running_backend(modules) as url, running_worker(tmp_path / "worker", db_path):
+        result = uat(db_path, backend=url)
+
+    assert shortlists == [[]]
+    assert result.returncode == 1
+    assert "AI search with status 500" in result.stderr
+    assert stored_filenames(db_path) == ["kept.png"]
+
+
 def test_prepare_uat_detects_a_backend_on_another_database(uat, load_test_modules, monkeypatch, tmp_path):
     """The tests delete memes through the app, so a backend on the library must stop the run before that."""
     db_path = tmp_path / "meme_uat.db"

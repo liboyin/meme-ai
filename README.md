@@ -105,23 +105,27 @@ The folder holds these parts:
 - `metadata.json`: the metadata of every meme, with its image file and its `sha256`. The export writes this file last, so a folder without it is incomplete.
 - `memes.db`: a snapshot of the database, from which you restore.
 
-To restore, stop the backend and the worker, and replace the database with the snapshot:
+To restore, stop the backend and the worker, and replace the database with the snapshot. Set `db` to the database that the app uses, which is the value of `DB_PATH` in the environment or in `.env`. The default is `memes.db`:
 
 ```bash
-mkdir replaced
-mv memes.db* replaced/
-cp ~/meme-backup/memes.db memes.db
+db=memes.db
+mkdir replaced &&
+  mv "$db"* replaced/ &&
+  cp ~/meme-backup/memes.db "$db"
 ```
 
-Move `memes.db-wal` and `memes.db-shm` away together with `memes.db`, as the pattern above does. SQLite could otherwise apply old changes to the restored file and damage it. Delete `replaced/` once the app shows your library again.
+SQLite keeps recent changes in two files beside the database, whose names end in `-wal` and `-shm`. The pattern moves them away too, because SQLite could otherwise apply old changes to the restored file and damage it. Delete `replaced/` once the app shows your library again.
 
-With Docker Compose, export inside the container and copy the folder out:
+With Docker Compose, export inside the container and copy the folder out. Choose a new folder for each backup, because `mkdir` stops the commands if `meme-backup` exists:
 
 ```bash
-docker compose exec backend python -m backend.app.export /tmp/meme-backup
-docker compose cp backend:/tmp/meme-backup ./meme-backup
-docker compose exec backend rm -r /tmp/meme-backup
+mkdir meme-backup &&
+  docker compose exec backend python -m backend.app.export /tmp/meme-backup &&
+  docker compose cp backend:/tmp/meme-backup/. meme-backup &&
+  docker compose exec backend rm -r /tmp/meme-backup
 ```
+
+If one of these commands fails, delete both copies of `meme-backup` and start again. An interrupted copy can hold `metadata.json` without every image.
 
 To restore into the volume, run the same steps in a container:
 

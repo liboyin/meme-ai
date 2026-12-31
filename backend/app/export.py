@@ -32,6 +32,26 @@ def _copy_database(source_path: Path, target: sqlite3.Connection) -> None:
         source.backup(target)
 
 
+def _write_synced(path: Path, data: bytes) -> None:
+    """Write a file and wait until the disk holds it, so that a failed write raises an error.
+
+    ``os.sync`` would not do, because it reports no error.
+    """
+    with path.open("wb") as file:
+        file.write(data)
+        file.flush()
+        os.fsync(file.fileno())
+
+
+def _sync_folder(folder: Path) -> None:
+    """Wait until the disk holds the names of the files in a folder."""
+    descriptor = os.open(folder, os.O_RDONLY)
+    try:
+        os.fsync(descriptor)
+    finally:
+        os.close(descriptor)
+
+
 def _export_image(row: sqlite3.Row, folder: Path) -> dict[str, Any]:
     """Write the image of one row, and return its metadata entry.
 
@@ -40,7 +60,7 @@ def _export_image(row: sqlite3.Row, folder: Path) -> dict[str, Any]:
     entry = dict(row)
     image_data = entry.pop("image_data")
     image = f"images/{entry['id']}.{entry['mime_type'].removeprefix('image/')}"
-    (folder / image).write_bytes(image_data)
+    _write_synced(folder / image, image_data)
     return {"image": image, **entry, "tags": parse_tags(entry["tags"])}
 
 
@@ -71,9 +91,11 @@ def export_library(db_path: Path, folder: Path) -> int:
 
     metadata = {"exported_at": datetime.now(UTC).isoformat(), "memes": memes}
     partial = folder / f"{METADATA_NAME}.partial"
-    partial.write_text(json.dumps(metadata, ensure_ascii=False, indent=2), encoding="utf-8")
-    # The files must reach the disk before the name that marks the export as complete.
-    os.sync()
+    _write_synced(partial, json.dumps(metadata, ensure_ascii=False, indent=2).encode())
+    # Everything must reach the disk before the name that marks the export as complete. SQLite has already
+    # synced the snapshot.
+    _sync_folder(folder / "images")
+    _sync_folder(folder)
     partial.rename(folder / METADATA_NAME)
     return len(memes)
 
