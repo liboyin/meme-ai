@@ -139,7 +139,10 @@ def damaged_images():
     return {
         "png cut off": png[:half],
         "png with changed pixels": png[:half] + bytes([png[half] ^ 1]) + png[half + 1 :],
+        # The last 12 bytes are the IEND chunk. The checksum of the pixels comes before it, and only verify() reads it.
+        "png with a wrong checksum": png[:-13] + bytes([png[-13] ^ 1]) + png[-12:],
         "png with a short header": PNG_SIGNATURE + png_chunk(b"IHDR", b"\0" * 5),
+        "png without pixels": PNG_SIGNATURE + png[8:33] + png_chunk(b"IEND", b""),
         "jpeg cut off": jpeg[: len(jpeg) // 2],
         "webp cut off": webp[: len(webp) // 2],
         "empty": b"",

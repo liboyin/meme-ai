@@ -113,7 +113,8 @@ def decode_upload(*, filename: str, data: bytes) -> tuple[str, Image.Image]:
         is_animated = getattr(image, "is_animated", False)
         if mime_type and not is_animated:
             image.load()
-    except (Image.DecompressionBombError, OSError, SyntaxError, ValueError) as exc:
+    # Pillow raises many types for damaged data, such as OSError, SyntaxError, ValueError, and IndexError.
+    except Exception as exc:
         raise HTTPException(status_code=415, detail=f"Unsupported file type: {filename}") from exc
 
     if mime_type is None:
