@@ -134,12 +134,13 @@ With Docker Compose, export inside the container and stream the result into a ne
     mv "$temporary/export/metadata.json" "$temporary/export/metadata.json.partial"
     tar -C "$temporary/export" -cf - .
   ' | tar -C meme-backup -xf -
-  sync
+  find meme-backup -exec sync {} +
   mv meme-backup/metadata.json.partial meme-backup/metadata.json
+  sync meme-backup .
 )
 ```
 
-`metadata.json` gets its name only after the whole transfer succeeds, so a folder without it is incomplete here too. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
+`metadata.json` gets its name only after the whole transfer succeeds and is on the disk, so a folder without it is incomplete here too. The `sync` of GNU coreutils reports a failed write for the files that it gets. Another `sync`, such as the one of macOS, may not. There, compare the images with their `sha256` in `metadata.json`. If `mkdir` fails, `meme-backup` can hold an earlier backup. Keep it, and use another name.
 
 To restore into the volume, run the same steps in a container. The services start only if the restore succeeds:
 
