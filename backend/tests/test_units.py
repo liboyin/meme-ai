@@ -1239,6 +1239,7 @@ async def test_llm_rank_keeps_the_other_chunks_if_one_fails(failure, monkeypatch
         [],
         [None],
         [{"id": 999, "score": 9, "reason": "invented"}],
+        [{"id": 1, "score": True}, {"id": 16, "score": 100}],
     ],
 )
 async def test_llm_rank_raises_if_no_candidate_is_ranked(failure, monkeypatch, load_test_modules):
@@ -1275,6 +1276,9 @@ async def test_llm_rank_passes_on_a_missing_api_key(load_test_modules):
         {"id": True, "score": 5},
         {"id": 2, "score": float("nan")},
         {"id": 2, "score": float("inf")},
+        {"id": 2, "score": True},
+        {"id": 2, "score": 100},
+        {"id": 2, "score": -1},
         {"id": 999, "score": 10},
     ],
     ids=repr,
@@ -1290,6 +1294,26 @@ async def test_llm_rank_skips_only_the_malformed_item(malformed, monkeypatch, lo
         {"id": 3, "score": 8.0, "reason": "good"},
         {"id": 1, "score": 3.0, "reason": ""},
     ]
+
+
+@pytest.mark.anyio
+async def test_llm_rank_ignores_a_candidate_of_another_request(monkeypatch, load_test_modules):
+    """The LLM never saw that meme's text, so its guess must not replace the real ranking."""
+    llm = load_test_modules().llm
+    real = {"id": 1, "score": 4.0, "reason": "real"}
+    fake_ranking_replies(monkeypatch, llm, [real], [{"id": 1, "score": 10, "reason": "guess"}])
+
+    assert await llm.llm_rank("dramatic", CANDIDATES) == [real]
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("score", [0, 10])
+async def test_llm_rank_accepts_both_ends_of_the_scale(score, monkeypatch, load_test_modules):
+    """The prompt offers 0 to 10, so a meme with either score must stay in the results."""
+    llm = load_test_modules().llm
+    fake_ranking_replies(monkeypatch, llm, [{"id": 1, "score": score, "reason": "r"}])
+
+    assert await llm.llm_rank("dramatic", CANDIDATES[:1]) == [{"id": 1, "score": float(score), "reason": "r"}]
 
 
 @pytest.mark.anyio

@@ -2,7 +2,6 @@ import asyncio
 import base64
 import json
 import logging
-import math
 from typing import Any
 
 from openai import AsyncOpenAI, BadRequestError
@@ -275,11 +274,14 @@ async def analyze_image(image_bytes: bytes, mime_type: str) -> dict:
         return _normalise_analysis_payload(data)
 
 
-def _parse_rankings(parsed: Any) -> list[dict]:
+def _parse_rankings(parsed: Any, candidate_ids: set[int]) -> list[dict]:
     """Read the rankings from an LLM response, and skip each unusable item.
+
+    An item is usable if it names a candidate of the request and has a score from 0 to 10.
 
     Args:
         parsed: Parsed JSON from the LLM response, a list or an object that holds one under "results".
+        candidate_ids: The IDs that the request sent. Any other ID is a guess of the LLM.
 
     Returns:
         Dicts with id, score, and reason.
@@ -296,12 +298,13 @@ def _parse_rankings(parsed: Any) -> list[dict]:
     for item in items:
         try:
             meme_id, score = int(item["id"]), float(item["score"])
-            # int() turns 1.75 and true into 1, which would credit the wrong meme.
-            is_whole = not isinstance(item["id"], bool) and float(item["id"]) == meme_id
+            # Python reads true as 1, and int() cuts 1.75 to 1, so either could pass as a real ID or score.
+            is_number = not isinstance(item["id"], bool) and not isinstance(item["score"], bool)
+            # NaN, which json.loads accepts, is outside of every range.
+            is_usable = is_number and float(item["id"]) == meme_id and meme_id in candidate_ids and 0 <= score <= 10
         except (KeyError, OverflowError, TypeError, ValueError):
-            is_whole, score = False, math.nan
-        # json.loads accepts NaN and Infinity, which would break the order and the JSON of the response.
-        if not is_whole or not math.isfinite(score):
+            is_usable = False
+        if not is_usable:
             logger.warning("Skipping malformed LLM ranking item: %r", item)
             continue
         # json.loads also accepts half of a surrogate pair, which no response can encode.
@@ -361,7 +364,7 @@ async def _rank_chunk(query: str, chunk: list[dict]) -> list[dict]:
                 ),
                 messages=messages,
             )
-            return _parse_rankings(parsed)
+            return _parse_rankings(parsed, {c["id"] for c in chunk})
         # A missing API key affects every chunk, and the API reports it with its own response.
         except LLMUnavailableError:
             raise
@@ -395,11 +398,8 @@ async def llm_rank(query: str, candidates: list[dict]) -> list[dict]:
     # Dedupe by id keeping the best score. The prompt asks the model to return
     # each candidate once, but a repeated id would otherwise surface the same
     # meme twice (and collide on React keys) in AI search results.
-    candidate_ids = {candidate["id"] for candidate in candidates}
     best_by_id: dict[int, dict] = {}
     for item in (item for chunk in chunk_results for item in chunk):
-        if item["id"] not in candidate_ids:
-            continue
         existing = best_by_id.get(item["id"])
         if existing is None or item["score"] > existing["score"]:
             best_by_id[item["id"]] = item

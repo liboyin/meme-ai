@@ -22,4 +22,5 @@ None.
 ## Deferred findings
 
 - An upload batch that holds only empty parts returns 422 instead of one error for each part, or 413 above the limit. [T9](closed/T9.md#review-and-evidence), finding 5, and [T12](closed/T12.md#accepted-boundary). Trigger: a client depends on that response.
+- A PNG that lacks only the checksum after its last chunk is accepted, although the file is incomplete. All its pixels are intact. [T12](closed/T12.md#limitations). Trigger: an accepted picture fails to display.
 - Ruff `D` (`D103`) enforces missing docstrings on public functions and Google-style formatting on existing docstrings, but allows omitting a docstring on a private helper. [T20](closed/T20.md#review-and-evidence), finding 1. Trigger: Ruff adds a private-function docstring rule, or a private helper lands without a docstring.
