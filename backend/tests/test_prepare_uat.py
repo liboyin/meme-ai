@@ -133,10 +133,12 @@ def test_prepare_uat_refuses_a_database_without_a_disposable_name(name, uat, uat
     assert stored_filenames(db_path) == ["kept.png"]
 
 
-@pytest.mark.parametrize("link", [os.symlink, os.link])
-def test_prepare_uat_refuses_a_link_to_the_library(link, uat, uat_root, load_test_modules, monkeypatch):
+@pytest.mark.parametrize(
+    ("link", "library_name"), [(os.symlink, "memes.db"), (os.link, "memes.db"), (os.symlink, "library.db")]
+)
+def test_prepare_uat_refuses_a_link_to_the_library(link, library_name, uat, uat_root, load_test_modules, monkeypatch):
     """A disposable name that leads to the user's library must not authorize deletion."""
-    library = uat_root / "memes.db"
+    library = uat_root / library_name
     use_database(load_test_modules(api_key=""), monkeypatch, library)
     link(library, uat_root / "meme_uat.db")
 
